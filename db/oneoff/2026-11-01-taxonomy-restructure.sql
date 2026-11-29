@@ -19,6 +19,7 @@
 -- 안전장치
 --   - 0단계: 이어 쓸 그룹·카테고리·태그의 현재 이름이 예상과 다르면 멈춘다 (두 번 실행해도 여기서 멈춤).
 --   - 0단계: 매핑에 없는 살아있는 글이 있으면(분석 뒤 새 글을 썼다면) 그 번호를 알려주고 멈춘다.
+--   - 0단계 끝: 그룹·카테고리·태그의 번호 시퀀스를 실제 최대 번호에 맞춘다 (운영에서 뒤처져 있었음).
 --   - 마지막 단계: 개수와 빈 칸을 다시 검사하고 틀리면 멈춘다.
 -- =====================================================================
 
@@ -115,6 +116,18 @@ BEGIN
   IF ids IS NOT NULL THEN
     RAISE EXCEPTION '없거나 삭제된 글이 매핑에 있습니다: %', ids;
   END IF;
+END $$;
+
+-- 번호 자동 생성기(시퀀스)를 실제 최대 번호에 맞춘다 — 새 그룹·카테고리·태그 INSERT 전에.
+--   운영 DB는 시퀀스가 실제 최대 번호보다 뒤처져 있었다: 첫 실행(2026-11-01)에서 그룹 시퀀스가 7을 내줘
+--   Database INSERT가 "duplicate key … Key (id)=(7) already exists"로 실패했다.
+--   리허설 fixture는 끝에서 setval을 해 둬서 이 상태를 재현하지 못했다.
+--   setval은 ROLLBACK해도 되돌아가지 않지만, 실제 최대 번호에 맞추는 것뿐이라 남아도 해가 없다.
+DO $$
+BEGIN
+  PERFORM setval(pg_get_serial_sequence('group_entity', 'id'),    (SELECT max(id) FROM group_entity));
+  PERFORM setval(pg_get_serial_sequence('category_entity', 'id'), (SELECT max(id) FROM category_entity));
+  PERFORM setval(pg_get_serial_sequence('tags_entity', 'id'),     (SELECT max(id) FROM tags_entity));
 END $$;
 
 -- ---------------------------------------------------------------------
@@ -306,5 +319,5 @@ LEFT JOIN post_entity p ON p.id = pt."postEntityId" AND p."deletedAt" IS NULL
 GROUP BY t.title
 ORDER BY t.title;
 
--- 결과가 맞으면:   COMMIT;
--- 이상하면:        ROLLBACK;
+COMMIT;
+-- ROLLBACK;
