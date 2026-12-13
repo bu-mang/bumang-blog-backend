@@ -120,24 +120,38 @@ services:
   #       limits:
   #         memory: 30M
 
+  # PostgreSQL 하나를 블로그와 SoB가 같이 쓴다 — 데이터베이스와 계정은 따로.
+  # 관리자(dbadmin)는 이 컨테이너만 쓰고, 블로그 계정(POSTGRES_USER)은 bumang_db만 가진 일반 계정이다.
+  # 메이저 버전은 이 줄만 바꿔서 올리지 않는다 — 옛 데이터 폴더를 못 읽어 DB가 안 뜬다. db/upgrade-pg19.sh 참고.
   db:
-    image: postgres:15-alpine
+    image: postgres:19-alpine
     platform: linux/arm64
     container_name: bumang_blog_db
     restart: always
     ports:
-      - '5432:5432'
+      # 서버 안에서만. SSH 터널(-L 5432:localhost:5432)로는 그대로 닿는다.
+      - '127.0.0.1:5432:5432'
+    # 관리자 비밀번호(POSTGRES_PASSWORD)만 든 파일. .env.production은 앱 컨테이너가 통째로 읽으므로 거기 두지 않는다.
+    # db/upgrade-pg19.sh가 만든다. 파일이 없으면 compose가 멈춘다 — 옮기기 전에 배포가 돌아도 빈 DB가 뜨지 않는다.
+    env_file:
+      - .env.db
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: dbadmin
+      POSTGRES_DB: postgres
+    command: ['postgres', '-c', 'shared_buffers=32MB', '-c', 'max_connections=50']
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # 18부터 볼륨 자리가 /var/lib/postgresql이다. 옛 15 데이터는 postgres_data에 남아 있다.
+      - postgres19_data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dbadmin -d postgres']
+      interval: 10s
+      timeout: 3s
+      retries: 10
     logging: *default-logging
     deploy:
       resources:
         limits:
-          memory: 100M
+          memory: 200M
         reservations:
           memory: 50M
 
@@ -231,4 +245,5 @@ services:
           memory: 75M
 
 volumes:
-  postgres_data:
+  postgres_data: # PostgreSQL 15 (2026-12 이전) — 되돌릴 때를 위해 한동안 남긴다
+  postgres19_data:
