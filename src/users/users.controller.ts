@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
-import { plainToInstance } from 'class-transformer';
+import { instanceToPlain, plainToInstance } from 'class-transformer';
 import { UserEntity } from './entities/user.entity';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
@@ -37,7 +37,8 @@ import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RolesEnum.HOST) // 전체 회원의 이메일과 비공개 글까지 딸려 온다
   @Get() // 200 OK
   @ApiOperation({
     summary: '모든 유저 조회',
@@ -45,7 +46,8 @@ export class UsersController {
   })
   @ApiExcludeEndpoint()
   async findAllUser() {
-    return await this.usersService.findAllUser();
+    // 엔티티를 그대로 돌려주면 @Exclude()가 먹지 않아 비밀번호 해시가 나간다.
+    return instanceToPlain(await this.usersService.findAllUser());
   }
 
   // 유저 한 명 찾기
@@ -75,7 +77,7 @@ export class UsersController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RolesEnum.MEMBER)
+  @Roles(RolesEnum.HOST) // role을 받으므로 host만 — 아니면 member가 host 계정을 만들 수 있다
   @Post() // 201 created
   @ApiOperation({
     summary: '새로운 유저 생성',

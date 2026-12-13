@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -204,6 +205,9 @@ export class UsersService {
     dto: UpdateUserDto,
   ): Promise<UserDetailResponseDto> {
     const { email, nickname } = dto;
+    if (email === undefined && nickname === undefined) {
+      throw new BadRequestException('nickname or email is required');
+    }
     if (dto.email) {
       const existingEmail = await this.userRepo.findOne({ where: { email } });
       if (existingEmail && existingEmail.id !== id) {
@@ -232,7 +236,8 @@ export class UsersService {
       }
     }
 
-    const result = await this.userRepo.update(id, dto);
+    // 받은 것을 통째로 넘기지 않는다 — role · password가 섞여 들어오지 못하게 칸을 적는다.
+    const result = await this.userRepo.update(id, { email, nickname });
 
     if (result.affected === 0) {
       this.appLoggerService.logUser(
