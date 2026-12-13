@@ -2,7 +2,7 @@
 
 NestJS 기반 블로그 REST API. 상위 컨텍스트는 [../CLAUDE.md](../CLAUDE.md) 참고.
 
-**스택**: NestJS 10 · TypeScript 5.7 · PostgreSQL 15 + TypeORM 0.3 · Passport/JWT · Winston · Prometheus · Docker
+**스택**: NestJS 10 · TypeScript 5.7 · PostgreSQL 19(운영 — 로컬 개발용 compose는 아직 15) + TypeORM 0.3 · Passport/JWT · Winston · Prometheus · Docker
 
 ## 명령어
 
