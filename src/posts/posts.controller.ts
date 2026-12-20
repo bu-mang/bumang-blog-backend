@@ -29,6 +29,7 @@ import {
   ApiCreatedResponse,
   ApiExcludeEndpoint,
   ApiOperation,
+  ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
@@ -91,6 +92,22 @@ export class PostsController {
     @CurrentUser() user?: CurrentUserDto,
   ): Promise<CreatePostResponseDto> {
     return await this.postsService.createPost(createPostDto, user || null);
+  }
+
+  @Get('series')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RolesEnum.HOST)
+  @ApiOperation({ summary: '편집용 연재 및 회차 목록 조회' })
+  findSeries() {
+    return this.postsService.findSeries();
+  }
+
+  @Get('series/:seriesId/episodes')
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({ summary: '시리즈 전체 게시글을 회차 순으로 조회' })
+  @ApiOkResponse({ type: [PostListItemResponseDto] })
+  findSeriesEpisodes(@Param('seriesId', ParseIntPipe) seriesId: number) {
+    return this.postsService.findSeriesEpisodes(seriesId);
   }
 
   @Get(':id')

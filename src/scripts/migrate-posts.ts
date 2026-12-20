@@ -1,3 +1,4 @@
+import { SeriesEntity } from '../posts/entities/series.entity';
 import { DataSource } from 'typeorm';
 import { PostEntity } from '../posts/entities/post.entity';
 import { UserEntity } from '../users/entities/user.entity';
@@ -163,6 +164,7 @@ async function main() {
     database: process.env.POSTGRES_DB || process.env.DB_DATABASE,
     entities: [
       PostEntity,
+      SeriesEntity,
       UserEntity,
       CategoryEntity,
       GroupEntity,

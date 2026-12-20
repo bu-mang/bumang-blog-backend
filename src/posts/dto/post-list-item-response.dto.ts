@@ -10,6 +10,25 @@ export class PostListItemResponseDto {
   @ApiProperty({ example: '제목: 프로젝트 후기' })
   title: string;
 
+  @ApiProperty({ type: String, nullable: true, example: 'c-study' })
+  seriesSlug: string | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  seriesId: number | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  seriesTitle: string | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description: '시리즈 전체 활성 편수',
+  })
+  seriesCount: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 1 })
+  episode: number | null;
+
   @ApiProperty()
   previewText: string;
 
@@ -85,6 +104,11 @@ export class PostListItemResponseDto {
     const dto = new PostListItemResponseDto();
     dto.id = post.id;
     dto.title = post.title;
+    dto.seriesSlug = post.series?.slug ?? null;
+    dto.seriesTitle = post.series?.title ?? null;
+    dto.seriesId = post.seriesId ?? null;
+    dto.seriesCount = post.series?.episodeCount ?? null;
+    dto.episode = post.episode ?? null;
     dto.previewText = post.previewText;
     dto.createdAt = post.createdAt;
     dto.categoryLabel = post.category?.label ?? null;

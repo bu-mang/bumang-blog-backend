@@ -42,6 +42,18 @@ export class PostDetailResponseDto {
   @ApiProperty()
   title: string;
 
+  @ApiProperty({ type: String, nullable: true, example: 'c-study' })
+  seriesSlug: string | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  seriesId: number | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  seriesTitle: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 1 })
+  episode: number | null;
+
   @ApiProperty()
   content: string;
 
@@ -122,6 +134,10 @@ export class PostDetailResponseDto {
     const dto = new PostDetailResponseDto();
     dto.id = post.id;
     dto.title = post.title;
+    dto.seriesSlug = post.series?.slug ?? null;
+    dto.seriesTitle = post.series?.title ?? null;
+    dto.seriesId = post.seriesId ?? null;
+    dto.episode = post.episode ?? null;
     dto.content = overrides?.content ?? post.content;
     dto.previewText = post.previewText;
 

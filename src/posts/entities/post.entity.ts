@@ -1,9 +1,11 @@
+import { SeriesEntity } from './series.entity';
 import { CategoryEntity } from 'src/categories/entities/category.entity';
 import { CommentEntity } from 'src/comments/entities/comment.entity';
 import { TagsEntity } from 'src/tags/entities/tag.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { UserEntity } from 'src/users/entities/user.entity';
 import {
+  Check,
   Column,
   CreateDateColumn,
   DeleteDateColumn,
@@ -20,6 +22,14 @@ import {
 import { PostTypeEnum } from '../const/type.const';
 
 @Entity()
+@Unique('UQ_post_series_episode', ['seriesId', 'episode'], {
+  deferrable: 'INITIALLY DEFERRED',
+})
+@Check(
+  'CHK_post_series_pair',
+  `("seriesId" IS NULL AND "episode" IS NULL) OR
+ ("seriesId" IS NOT NULL AND "episode" IS NOT NULL AND "episode" > 0)`,
+)
 @Unique('UQ_post_entity_client_request_id', ['clientRequestId'])
 export class PostEntity {
   @PrimaryGeneratedColumn()
@@ -27,6 +37,16 @@ export class PostEntity {
 
   @Column()
   title: string;
+
+  @Column({ type: 'integer', nullable: true })
+  seriesId: number | null;
+
+  @ManyToOne(() => SeriesEntity, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'seriesId', foreignKeyConstraintName: 'FK_post_series' })
+  series: SeriesEntity | null;
+
+  @Column({ type: 'integer', nullable: true })
+  episode: number | null;
 
   @Column({ type: 'text' })
   content: string;

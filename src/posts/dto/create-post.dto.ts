@@ -1,6 +1,12 @@
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
+  ArrayUnique,
+  Matches,
+  IsInt,
+  Min,
+  MaxLength,
   IsEnum,
   IsNumber,
   IsObject,
@@ -11,6 +17,54 @@ import {
 import { RolesEnum } from 'src/users/const/roles.const';
 
 export class CreatePostDto {
+  @ApiProperty({
+    type: String,
+    required: false,
+    nullable: true,
+    example: 'c-study',
+    description: '연재 slug. 생략 시 유지, null은 해제',
+  })
+  @IsOptional()
+  @MaxLength(80)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  seriesSlug?: string | null;
+
+  @ApiProperty({
+    required: false,
+    example: 'C언어 공부기록',
+    description: '지정 시 시리즈 전체의 표시명을 변경한다.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Matches(/\S/)
+  @MaxLength(120)
+  seriesTitle?: string;
+
+  @ApiProperty({
+    type: [Number],
+    required: false,
+    description: '선택한 시리즈 전체 글 ID를 회차 순으로 나열. 신규 글은 0',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  seriesOrder?: number[];
+
+  @ApiProperty({
+    type: [Number],
+    required: false,
+    description: '편집을 시작할 때의 대상 시리즈 순서. 충돌 감지용',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  seriesBaseOrder?: number[];
+
   @ApiProperty({
     required: false,
     description:

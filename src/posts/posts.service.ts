@@ -5,6 +5,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { saveWithSeries } from './post-series';
 import { In, LessThan, MoreThan, QueryFailedError, Repository } from 'typeorm';
 import { PostEntity } from './entities/post.entity';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -68,6 +69,87 @@ export class PostsService {
     private readonly userGroupsService: UserGroupsService,
   ) {}
 
+  findSeries(): Promise<
+    {
+      seriesId: number;
+      seriesTitle: string;
+      seriesSlug: string;
+      id: number | null;
+      title: string | null;
+      episode: number | null;
+    }[]
+  > {
+    // 마지막 글이 이동하거나 삭제되어도 편집기에서 시리즈를 재사용할 수 있다.
+    return this.postRepo.query(`
+      SELECT s.id AS "seriesId", s.title AS "seriesTitle", s.slug AS "seriesSlug",
+             p.id, p.title, p.episode
+      FROM series_entity s
+      LEFT JOIN post_entity p ON p."seriesId" = s.id AND p."deletedAt" IS NULL
+      ORDER BY s.slug, p.episode
+    `);
+  }
+
+  private listQuery() {
+    return this.postRepo
+      .createQueryBuilder('post')
+      .leftJoinAndSelect('post.series', 'series')
+      .leftJoinAndSelect('post.category', 'category')
+      .leftJoinAndSelect('category.group', 'group')
+      .leftJoinAndSelect('post.author', 'user')
+      .leftJoinAndSelect('post.tags', 'tag')
+      .where('post.deletedAt IS NULL');
+  }
+
+  private listDtos(posts: PostEntity[]) {
+    return posts.map((post) => {
+      post.tags = [...(post.tags ?? [])].sort((a, b) =>
+        a.title.localeCompare(b.title),
+      );
+      return PostListItemResponseDto.fromEntity(post);
+    });
+  }
+
+  async findSeriesEpisodes(
+    seriesId: number,
+  ): Promise<PostListItemResponseDto[]> {
+    const posts = await this.listQuery()
+      // 목차는 페이지 제한이 없으므로 본문을 읽거나 글마다 전체 편수를 세지 않는다.
+      .select([
+        'post.id',
+        'post.title',
+        'post.seriesId',
+        'post.episode',
+        'post.previewText',
+        'post.createdAt',
+        'post.readPermission',
+        'post.thumbnailUrl',
+        'post.type',
+        'post.view',
+        'series.id',
+        'series.slug',
+        'series.title',
+        'category.id',
+        'category.label',
+        'category.slug',
+        'group.id',
+        'group.label',
+        'group.slug',
+        'user.id',
+        'user.nickname',
+        'user.role',
+        'tag.id',
+        'tag.title',
+        'tag.slug',
+      ])
+      .andWhere('post.seriesId = :seriesId', { seriesId })
+      .orderBy('post.episode', 'ASC')
+      .getMany();
+    return this.listDtos(posts).map((dto) => ({
+      ...dto,
+      seriesCount: posts.length,
+    }));
+  }
+
   // 1. 포스트 모두 조회
   // 2. 특정 카테고리의 포스트 조회 (pagenation)
   // 3. 특정 그룹의 포스트 조회 (pagenation)
@@ -99,13 +181,7 @@ export class PostsService {
     const hasTagSlugs = Array.isArray(tagSlugs) && tagSlugs.length > 0;
     const hasTagIds = Array.isArray(tagIds) && tagIds.length > 0;
 
-    const query = this.postRepo
-      .createQueryBuilder('post')
-      .leftJoinAndSelect('post.category', 'category')
-      .leftJoinAndSelect('category.group', 'group')
-      .leftJoinAndSelect('post.author', 'user')
-      .leftJoinAndSelect('post.tags', 'tag')
-      .where('post.deletedAt IS NULL');
+    const query = this.listQuery();
 
     // 필터링: 그룹 or 카테고리 or 태그 or 분류 (각각 slug 우선, 없으면 구버전 id)
     if (groupSlug) {
@@ -139,12 +215,7 @@ export class PostsService {
 
     const [posts, totalCount] = await query.getManyAndCount();
 
-    const postDtos = posts.map((post) => {
-      post.tags = [...(post.tags ?? [])].sort((a, b) =>
-        a.title.localeCompare(b.title),
-      );
-      return PostListItemResponseDto.fromEntity(post);
-    });
+    const postDtos = this.listDtos(posts);
 
     let subject = '';
 
@@ -316,7 +387,7 @@ export class PostsService {
     });
 
     try {
-      await this.postRepo.save(post);
+      await saveWithSeries(this.postRepo, post, createPostDto, user.role);
     } catch (err) {
       // 동시에 같은 멱등 키로 들어온 요청이 unique 제약(23505)에 걸린 경우 → 기존 글 반환
       if (
@@ -345,7 +416,7 @@ export class PostsService {
   ): Promise<PostEntity | null> {
     return this.postRepo.findOne({
       where: { clientRequestId, author: { id: authorId } },
-      relations: ['category'],
+      relations: ['series', 'category'],
     });
   }
 
@@ -356,7 +427,14 @@ export class PostsService {
   ): Promise<PostDetailResponseDto> {
     const post = await this.postRepo.findOne({
       where: { id },
-      relations: ['category', 'comments', 'tags', 'category.group', 'author'],
+      relations: [
+        'series',
+        'category',
+        'comments',
+        'tags',
+        'category.group',
+        'author',
+      ],
       order: { id: 'DESC' },
     });
 
@@ -460,7 +538,14 @@ export class PostsService {
   async findPostDetailRaw(id: number, currentUser: CurrentUserDto | null) {
     const post = await this.postRepo.findOne({
       where: { id },
-      relations: ['category', 'comments', 'tags', 'category.group', 'author'],
+      relations: [
+        'series',
+        'category',
+        'comments',
+        'tags',
+        'category.group',
+        'author',
+      ],
       order: { id: 'DESC' },
     });
 
@@ -504,7 +589,7 @@ export class PostsService {
     // 아이디로 조회
     const existingPost = await this.postRepo.findOne({
       where: { id },
-      relations: ['category', 'comments', 'tags', 'category.group'],
+      relations: ['series', 'category', 'comments', 'tags', 'category.group'],
     });
 
     if (!existingPost) {
@@ -616,7 +701,7 @@ export class PostsService {
       existingPost.blockAudienceMap = blockAudienceMap;
     }
 
-    await this.postRepo.save(existingPost);
+    await saveWithSeries(this.postRepo, existingPost, dto, currentUser.role);
 
     return UpdatePostResponseDto.fromEntity(existingPost);
   }
@@ -638,7 +723,7 @@ export class PostsService {
       );
     }
 
-    await this.postRepo.softRemove(existingPost);
+    await saveWithSeries(this.postRepo, existingPost, {}, userRole, true);
 
     return DeletePostResponseDto.fromEntity(existingPost);
   }
@@ -700,7 +785,7 @@ export class PostsService {
     // DTO(readPermisson)와 달라 프론트가 권한을 못 읽었고, 잠금 표시·권한 토스트가 빠져 있었다.
     const posts = await this.postRepo.find({
       where: { id: In(ranked.map((row) => row.id)) },
-      relations: ['category', 'category.group', 'author', 'tags'],
+      relations: ['series', 'category', 'category.group', 'author', 'tags'],
     });
     const postById = new Map(posts.map((post) => [post.id, post]));
 
@@ -731,6 +816,7 @@ export class PostsService {
     // 이전/다음 포스트 조회
     const [prevPost, nextPost] = await Promise.all([
       this.postRepo.findOne({
+        relations: ['series'],
         where: permissionCondition.map((condition) => ({
           id: LessThan(postId),
           ...condition,
@@ -738,6 +824,7 @@ export class PostsService {
         order: { id: 'DESC' },
       }),
       this.postRepo.findOne({
+        relations: ['series'],
         where: permissionCondition.map((condition) => ({
           id: MoreThan(postId),
           ...condition,

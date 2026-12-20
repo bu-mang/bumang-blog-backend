@@ -28,6 +28,12 @@ npm run logs:error         # tail logs/error.log
 
 환경 파일은 `.env.${NODE_ENV}` (`.env.development` / `.env.production`). `ConfigModule`이 global.
 
+개발 환경에서도 TypeORM의 `synchronize`는 꺼 둔다. 서버가 마이그레이션 전에 기존 컬럼을 삭제하면 시리즈 연결을 이전할 수 없다. 스키마 변경 시 개발 서버를 중단하고 DB가 준비되면 마이그레이션을 먼저 실행한다. Docker의 DB와 맥에서 실행하는 API를 조합할 때는 다음 순서를 따른다.
+
+```bash
+DB_HOST=127.0.0.1 npm run migration:run && DB_HOST=127.0.0.1 npm run start:dev
+```
+
 ## 모듈 패턴 (가장 중요)
 
 도메인별로 같은 형태를 반복한다. **새 도메인 추가 = 이 구조 복제 + `app.module.ts` imports 배열에 등록.**
