@@ -69,6 +69,10 @@ export class PostEntity {
   @CreateDateColumn()
   createdAt: Date;
 
+  // 기존 글의 마지막 편집 시점은 알 수 없다. 새 글과 편집은 DB 트리거가 기록한다.
+  @Column({ type: 'timestamp', nullable: true, insert: false, update: false })
+  contentUpdatedAt: Date | null;
+
   @UpdateDateColumn()
   updatedAt: Date;
 

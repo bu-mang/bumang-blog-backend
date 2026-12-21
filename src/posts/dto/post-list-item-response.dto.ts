@@ -35,6 +35,9 @@ export class PostListItemResponseDto {
   @ApiProperty()
   createdAt: Date;
 
+  @ApiProperty({ type: Date, nullable: true })
+  contentUpdatedAt: Date | null;
+
   @ApiProperty({ example: 'React' })
   categoryLabel: string;
 
@@ -111,6 +114,7 @@ export class PostListItemResponseDto {
     dto.episode = post.episode ?? null;
     dto.previewText = post.previewText;
     dto.createdAt = post.createdAt;
+    dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
     dto.categoryLabel = post.category?.label ?? null;
     dto.categoryId = post.category?.id ?? null;
     dto.categorySlug = post.category?.slug ?? null;

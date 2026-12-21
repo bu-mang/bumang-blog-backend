@@ -121,6 +121,7 @@ export class PostsService {
         'post.episode',
         'post.previewText',
         'post.createdAt',
+        'post.contentUpdatedAt',
         'post.readPermission',
         'post.thumbnailUrl',
         'post.type',

@@ -63,6 +63,9 @@ export class PostDetailResponseDto {
   @ApiProperty()
   createdAt: Date;
 
+  @ApiProperty({ type: Date, nullable: true })
+  contentUpdatedAt: Date | null;
+
   @ApiProperty()
   updatedAt: Date;
 
@@ -142,6 +145,7 @@ export class PostDetailResponseDto {
     dto.previewText = post.previewText;
 
     dto.createdAt = post.createdAt;
+    dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
     dto.updatedAt = post.updatedAt;
 
     dto.authorNickname = post.author?.nickname ?? 'unknown';
