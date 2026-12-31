@@ -6,12 +6,20 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { saveWithSeries } from './post-series';
-import { In, LessThan, MoreThan, QueryFailedError, Repository } from 'typeorm';
+import {
+  In,
+  LessThan,
+  MoreThan,
+  QueryFailedError,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { PostEntity } from './entities/post.entity';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UserEntity } from 'src/users/entities/user.entity';
 import { TagsEntity } from 'src/tags/entities/tag.entity';
+import { visibleTags } from 'src/tags/visibleTags';
 import { CategoryEntity } from 'src/categories/entities/category.entity';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
@@ -20,6 +28,11 @@ import { CreatePostResponseDto } from './dto/create-post-response.dto';
 import { UpdatePostResponseDto } from './dto/update-post-response.dto';
 import { DeletePostResponseDto } from './dto/delete-post-response.dto';
 import { canReadPost } from './util/canReadPost';
+import {
+  effectiveVisibility,
+  normalizePostVisibility,
+  visiblePostWhere,
+} from './util/postVisibility';
 import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 import { canCreateOrUpdatePost } from './util/canCreateOrUpdatePost';
 import { maskContent, extractInlineAudience } from './util/maskContent';
@@ -89,7 +102,7 @@ export class PostsService {
     `);
   }
 
-  private listQuery() {
+  private listQuery(viewerRole: RolesEnum | null, field?: 'tags' | 'category') {
     return this.postRepo
       .createQueryBuilder('post')
       .leftJoinAndSelect('post.series', 'series')
@@ -97,23 +110,65 @@ export class PostsService {
       .leftJoinAndSelect('category.group', 'group')
       .leftJoinAndSelect('post.author', 'user')
       .leftJoinAndSelect('post.tags', 'tag')
-      .where('post.deletedAt IS NULL');
+      .where('post.deletedAt IS NULL')
+      .andWhere(visiblePostWhere('post', viewerRole, field));
   }
 
   private listDtos(posts: PostEntity[], viewerRole: RolesEnum | null) {
-    return posts.map((post) => {
-      post.tags = [...(post.tags ?? [])].sort((a, b) =>
-        a.title.localeCompare(b.title),
+    return posts
+      .map((post) => {
+        post.tags = [...(post.tags ?? [])].sort((a, b) =>
+          a.title.localeCompare(b.title),
+        );
+        return PostListItemResponseDto.fromEntity(post, viewerRole);
+      })
+      .filter((dto) => dto.visibility.listed);
+  }
+
+  // 목록 페이지 안에 일부 회차만 있어도 시리즈별 편수와 순번은 독자의 전체 목차 기준이다.
+  // 원본 회차의 간격은 유지하되 앞에서 숨긴 편수만 뺀다.
+  private async setSeriesPositions(
+    items: {
+      id: number;
+      seriesId: number | null;
+      episode: number | null;
+      seriesCount?: number | null;
+    }[],
+    viewerRole: RolesEnum | null,
+  ) {
+    const ids = [
+      ...new Set(items.map((item) => item.seriesId).filter((id) => id != null)),
+    ];
+    if (!ids.length) return;
+    const rows: { id: number; position: number; count: number }[] =
+      await this.postRepo.query(
+        `
+      WITH episodes AS (
+        SELECT ep.id, ep."seriesId", ep.episode, ${visiblePostWhere('ep', viewerRole)} AS visible
+        FROM post_entity ep
+        WHERE ep."deletedAt" IS NULL AND ep."seriesId" = ANY($1::int[])
+      )
+      SELECT id,
+        episode - (count(*) FILTER (WHERE NOT visible) OVER (PARTITION BY "seriesId" ORDER BY episode))::int AS position,
+        (count(*) FILTER (WHERE visible) OVER (PARTITION BY "seriesId"))::int AS count
+      FROM episodes
+    `,
+        [ids],
       );
-      return PostListItemResponseDto.fromEntity(post, viewerRole);
-    });
+    const positions = new Map(rows.map((row) => [row.id, row]));
+    for (const item of items) {
+      if (item.seriesId == null) continue;
+      const position = positions.get(item.id);
+      item.episode = position?.position ?? null;
+      if ('seriesCount' in item) item.seriesCount = position?.count ?? null;
+    }
   }
 
   async findSeriesEpisodes(
     seriesId: number,
     viewerRole: RolesEnum | null = null,
   ): Promise<PostListItemResponseDto[]> {
-    const posts = await this.listQuery()
+    const posts = await this.listQuery(viewerRole)
       // 목차는 페이지 제한이 없으므로 본문을 읽거나 글마다 전체 편수를 세지 않는다.
       .select([
         'post.id',
@@ -124,6 +179,7 @@ export class PostsService {
         'post.createdAt',
         'post.contentUpdatedAt',
         'post.readPermission',
+        'post.postVisibility',
         'post.thumbnailUrl',
         'post.type',
         'post.view',
@@ -146,10 +202,9 @@ export class PostsService {
       .andWhere('post.seriesId = :seriesId', { seriesId })
       .orderBy('post.episode', 'ASC')
       .getMany();
-    return this.listDtos(posts, viewerRole).map((dto) => ({
-      ...dto,
-      seriesCount: posts.length,
-    }));
+    const dtos = this.listDtos(posts, viewerRole);
+    await this.setSeriesPositions(dtos, viewerRole);
+    return dtos;
   }
 
   // 1. 포스트 모두 조회
@@ -183,23 +238,34 @@ export class PostsService {
     const hasTagSlugs = Array.isArray(tagSlugs) && tagSlugs.length > 0;
     const hasTagIds = Array.isArray(tagIds) && tagIds.length > 0;
 
-    const query = this.listQuery();
+    // 표시하지 않은 분류는 필터별 목록과 건수에도 반영하지 않는다.
+    const categoryQuery = () => this.listQuery(viewerRole, 'category');
+    const tagQuery = () => this.listQuery(viewerRole, 'tags');
+    let query: SelectQueryBuilder<PostEntity>;
 
     // 필터링: 그룹 or 카테고리 or 태그 or 분류 (각각 slug 우선, 없으면 구버전 id)
     if (groupSlug) {
-      query.andWhere('group.slug = :groupSlug', { groupSlug });
+      query = categoryQuery().andWhere('group.slug = :groupSlug', {
+        groupSlug,
+      });
     } else if (categorySlug) {
-      query.andWhere('category.slug = :categorySlug', { categorySlug });
+      query = categoryQuery().andWhere('category.slug = :categorySlug', {
+        categorySlug,
+      });
     } else if (hasTagSlugs) {
-      query.andWhere('tag.slug IN (:...tagSlugs)', { tagSlugs });
+      query = tagQuery().andWhere('tag.slug IN (:...tagSlugs)', { tagSlugs });
     } else if (groupId) {
-      query.andWhere('group.id = :groupId', { groupId });
+      query = categoryQuery().andWhere('group.id = :groupId', { groupId });
     } else if (categoryId) {
-      query.andWhere('category.id = :categoryId', { categoryId });
+      query = categoryQuery().andWhere('category.id = :categoryId', {
+        categoryId,
+      });
     } else if (hasTagIds) {
-      query.andWhere('tag.id IN (:...tagIds)', { tagIds });
+      query = tagQuery().andWhere('tag.id IN (:...tagIds)', { tagIds });
     } else if (type === 'dev' || type === 'life') {
-      query.andWhere('post.type = :type', { type });
+      query = categoryQuery().andWhere('post.type = :type', { type });
+    } else {
+      query = this.listQuery(viewerRole);
     }
 
     // 최신순 정렬 (tag.title 정렬은 아래 JS에서 — SQL ORDER BY에 조인된 컬렉션 컬럼을
@@ -218,6 +284,7 @@ export class PostsService {
     const [posts, totalCount] = await query.getManyAndCount();
 
     const postDtos = this.listDtos(posts, viewerRole);
+    await this.setSeriesPositions(postDtos, viewerRole);
 
     let subject = '';
 
@@ -234,9 +301,9 @@ export class PostsService {
       });
       subject = targetCategory?.label ?? '';
     } else if (hasTagSlugs) {
-      const targetTags = await this.tagRepo.find({
-        where: { slug: In(tagSlugs) },
-      });
+      const targetTags = await visibleTags(this.tagRepo, viewerRole)
+        .andWhere('tag.slug IN (:...tagSlugs)', { tagSlugs })
+        .getMany();
       subject = targetTags.map((tag) => tag.title).join(', ');
     } else if (groupId) {
       const targetGroup = await this.groupRepo.findOne({
@@ -249,9 +316,9 @@ export class PostsService {
       });
       subject = targetCategory?.label ?? '';
     } else if (hasTagIds) {
-      const targetTags = await this.tagRepo.find({
-        where: { id: In(tagIds) },
-      });
+      const targetTags = await visibleTags(this.tagRepo, viewerRole)
+        .andWhere('tag.id IN (:...tagIds)', { tagIds })
+        .getMany();
       subject = targetTags.map((tag) => tag.title).join(', ');
     } else if (type) {
       // 그룹·카테고리·태그 필터가 없을 때만 탭 이름(dev/life/all)을 제목으로.
@@ -284,7 +351,7 @@ export class PostsService {
       content,
       categoryId,
       tagIds,
-      readPermission,
+      readPermission = null,
       previewText,
       thumbnailUrl,
       blockAudienceMap,
@@ -378,6 +445,10 @@ export class PostsService {
       content,
       previewText,
       readPermission,
+      postVisibility: normalizePostVisibility(
+        readPermission,
+        createPostDto.postVisibility,
+      ),
       thumbnailUrl,
       type: postType,
       author: existingAuthor,
@@ -440,7 +511,7 @@ export class PostsService {
       order: { id: 'DESC' },
     });
 
-    if (!post) {
+    if (!post || !effectiveVisibility(post, currentUser?.role).listed) {
       throw new NotFoundException('Post were not found');
     }
 
@@ -510,10 +581,14 @@ export class PostsService {
     if (isAuthorOrOwner) {
       // owner: 전체 audience-set 블록에 대해 라벨 노출 + 편집용 ID 맵도 함께
       const blockAudienceLabels = await buildLabels(() => true);
-      return PostDetailResponseDto.fromEntity(post, {
+      const dto = PostDetailResponseDto.fromEntity(post, {
         includeBlockAudienceMap: true,
         blockAudienceLabels,
       });
+      // 호스트 외 작성자도 다른 사람의 숨긴 회차는 볼 수 없다.
+      if (userRole !== RolesEnum.HOST)
+        await this.setSeriesPositions([dto], userRole);
+      return dto;
     }
 
     const viewerGroupIds = await this.userGroupsService.getViewerGroupIds(
@@ -529,11 +604,13 @@ export class PostsService {
     // → 권한이 있어 내용을 볼 수 있는 viewer에게도 "🔒 친구" 마커를 표시
     const blockAudienceLabels = await buildLabels(() => true);
 
-    return PostDetailResponseDto.fromEntity(post, {
+    const dto = PostDetailResponseDto.fromEntity(post, {
       content: maskedJson,
       maskedBlockIds,
       blockAudienceLabels,
     });
+    await this.setSeriesPositions([dto], userRole);
+    return dto;
   }
 
   // 6. (내부용RAW) 특정 포스트 상세 조회
@@ -551,7 +628,7 @@ export class PostsService {
       order: { id: 'DESC' },
     });
 
-    if (!post) {
+    if (!post || !effectiveVisibility(post, currentUser?.role).listed) {
       throw new NotFoundException('Post were not found');
     }
 
@@ -594,7 +671,10 @@ export class PostsService {
       relations: ['series', 'category', 'comments', 'tags', 'category.group'],
     });
 
-    if (!existingPost) {
+    if (
+      !existingPost ||
+      !effectiveVisibility(existingPost, currentUser.role).listed
+    ) {
       this.appLoggerService.logPost(
         'post_not_found_for_update',
         id,
@@ -617,39 +697,36 @@ export class PostsService {
       );
     }
 
-    if (typeof title !== 'string' || title === '') {
-      throw new BadRequestException('Invalid Title');
+    // 노출 설정만 수정하는 경우 생략된 본문, 분류, 태그는 보존한다.
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title)
+        throw new BadRequestException('Invalid Title');
+      existingPost.title = title;
     }
-
-    existingPost.title = title;
-
-    if (typeof content !== 'string' || content === '') {
-      throw new BadRequestException('Invalid Content');
+    if (content !== undefined) {
+      if (typeof content !== 'string' || !content)
+        throw new BadRequestException('Invalid Content');
+      existingPost.content = content;
     }
-
-    existingPost.content = content;
-
-    const existingCategory = await this.categoryRepo.findOne({
-      where: { id: categoryId },
-      relations: ['group'],
-    });
-
-    if (typeof previewText !== 'string') {
-      throw new BadRequestException('Invalid PreviewText');
+    if (previewText !== undefined) {
+      if (typeof previewText !== 'string')
+        throw new BadRequestException('Invalid PreviewText');
+      existingPost.previewText = previewText;
     }
-
-    existingPost.previewText = previewText;
-
-    if (!existingCategory) {
-      throw new NotFoundException(
-        `Category with ID ${categoryId} does not exist`,
-      );
+    if (categoryId !== undefined) {
+      if (categoryId === null)
+        throw new BadRequestException('Invalid Category');
+      const category = await this.categoryRepo.findOne({
+        where: { id: categoryId },
+        relations: ['group'],
+      });
+      if (!category)
+        throw new NotFoundException(
+          `Category with ID ${categoryId} does not exist`,
+        );
+      existingPost.category = category;
+      existingPost.type = postTypeOfGroup(category.group?.slug);
     }
-
-    existingPost.category = existingCategory;
-
-    // 수정할 때마다 그룹으로 다시 정한다. 예전엔 Life로 옮길 때만 바꿔서, Life 밖으로 빼도 life로 남았다.
-    existingPost.type = postTypeOfGroup(existingCategory.group?.slug);
 
     let validTags: TagsEntity[] = [];
     if (tagIds && tagIds.length > 0) {
@@ -668,8 +745,21 @@ export class PostsService {
       }
     }
 
-    existingPost.tags = validTags;
+    if (tagIds !== undefined) existingPost.tags = validTags;
 
+    const originalAccess = {
+      readPermission: existingPost.readPermission,
+      postVisibility: existingPost.postVisibility,
+    };
+    const nextPermission =
+      readPermission === undefined
+        ? existingPost.readPermission
+        : readPermission;
+    const visibility = normalizePostVisibility(
+      nextPermission,
+      dto.postVisibility,
+      existingPost,
+    );
     // 수정 시 권한 체크
     if (readPermission !== undefined) {
       if (currentUser.role === RolesEnum.GUEST) {
@@ -690,6 +780,7 @@ export class PostsService {
       // OWNER는 모든 권한으로 수정 가능
       existingPost.readPermission = readPermission;
     }
+    existingPost.postVisibility = visibility;
 
     if (typeof thumbnailUrl === 'string') {
       existingPost.thumbnailUrl = thumbnailUrl;
@@ -703,7 +794,14 @@ export class PostsService {
       existingPost.blockAudienceMap = blockAudienceMap;
     }
 
-    await saveWithSeries(this.postRepo, existingPost, dto, currentUser.role);
+    await saveWithSeries(
+      this.postRepo,
+      existingPost,
+      dto,
+      currentUser.role,
+      false,
+      originalAccess,
+    );
 
     return UpdatePostResponseDto.fromEntity(existingPost);
   }
@@ -714,7 +812,10 @@ export class PostsService {
       where: { id },
     });
 
-    if (!existingPost) {
+    if (
+      !existingPost ||
+      !effectiveVisibility(existingPost, user?.role).listed
+    ) {
       throw new NotFoundException(`Post with ID ${id} does not exist`);
     }
 
@@ -725,7 +826,14 @@ export class PostsService {
       );
     }
 
-    await saveWithSeries(this.postRepo, existingPost, {}, userRole, true);
+    await saveWithSeries(
+      this.postRepo,
+      existingPost,
+      {},
+      userRole,
+      true,
+      existingPost,
+    );
 
     return DeletePostResponseDto.fromEntity(existingPost);
   }
@@ -739,9 +847,18 @@ export class PostsService {
       relations: ['tags', 'category', 'category.group'],
     });
 
-    const tagIds = targetPost.tags.map((tag) => tag.id);
-    const categoryId = targetPost.category.id;
-    const groupId = targetPost.category.group.id;
+    if (!targetPost) throw new NotFoundException('Post not found');
+    const visible = effectiveVisibility(targetPost, viewerRole);
+    if (!visible.listed) throw new NotFoundException('Post not found');
+    // 추천 점수로 숨긴 태그나 카테고리를 유추할 수 없도록 양쪽 글에 같은 규칙을 적용한다.
+    const tagIds = visible.tags ? targetPost.tags.map((tag) => tag.id) : [];
+    const categoryId = visible.category
+      ? (targetPost.category?.id ?? null)
+      : null;
+    const groupId = visible.category
+      ? (targetPost.category?.group?.id ?? null)
+      : null;
+    const categoryVisible = visiblePostWhere('post', viewerRole, 'category');
 
     // 1단계: 점수만 계산해 상위 3개의 id를 고른다.
     const query = this.postRepo
@@ -751,6 +868,7 @@ export class PostsService {
       .leftJoin('category.group', 'group')
       .where('post.id != :id', { id: postId }) // 자기 제외
       .andWhere('post.deletedAt IS NULL') // soft-deleted 글 제외
+      .andWhere(visiblePostWhere('post', viewerRole))
       // 추천 순위는 유지하고 각 글의 열람 권한에 따라 응답에서 제목과 미리보기를 가린다.
       .select('post.id', 'id')
       .addSelect(
@@ -759,11 +877,11 @@ export class PostsService {
         `
         ${
           tagIds.length
-            ? 'COUNT(DISTINCT CASE WHEN tag.id IN (:...tagIds) THEN tag.id END) * 10'
+            ? `COUNT(DISTINCT CASE WHEN ${visiblePostWhere('post', viewerRole, 'tags')} AND tag.id IN (:...tagIds) THEN tag.id END) * 10`
             : '0'
         } +
-        CASE WHEN category.id = :categoryId THEN 5 ELSE 0 END +
-        CASE WHEN group.id = :groupId THEN 1 ELSE 0 END
+        CASE WHEN ${categoryVisible} AND category.id = :categoryId THEN 5 ELSE 0 END +
+        CASE WHEN ${categoryVisible} AND group.id = :groupId THEN 1 ELSE 0 END
         `, // DISTINCT는 중복을 허용하지 않는다는 뜻.
         'score',
       )
@@ -791,9 +909,9 @@ export class PostsService {
       where: { id: In(ranked.map((row) => row.id)) },
       relations: ['series', 'category', 'category.group', 'author', 'tags'],
     });
-    const postById = new Map(
-      this.listDtos(posts, viewerRole).map((post) => [post.id, post]),
-    );
+    const dtos = this.listDtos(posts, viewerRole);
+    await this.setSeriesPositions(dtos, viewerRole);
+    const postById = new Map(dtos.map((post) => [post.id, post]));
 
     return ranked.flatMap(({ id, score }) => {
       const dto = postById.get(id);
@@ -808,7 +926,10 @@ export class PostsService {
       where: { id: postId },
     });
 
-    if (!currentPost) {
+    if (
+      !currentPost ||
+      !effectiveVisibility(currentPost, currentUser?.role).listed
+    ) {
       throw new NotFoundException('Post not found');
     }
 
@@ -834,53 +955,50 @@ export class PostsService {
       }),
     ]);
 
+    const neighbors = this.listDtos(
+      [prevPost, nextPost].filter(Boolean),
+      currentUser?.role,
+    );
+    await this.setSeriesPositions(neighbors, currentUser?.role);
     return {
-      previous: prevPost
-        ? PostListItemResponseDto.fromEntity(prevPost, currentUser?.role)
-        : null,
-      next: nextPost
-        ? PostListItemResponseDto.fromEntity(nextPost, currentUser?.role)
-        : null,
+      previous: neighbors.find((p) => p.id === prevPost?.id) ?? null,
+      next: neighbors.find((p) => p.id === nextPost?.id) ?? null,
     };
   }
 
-  async addLikes(postId: number) {
-    // 존재 여부 확인
-    const existingPost = await this.postRepo.findOne({ where: { id: postId } });
-
-    if (!existingPost) {
-      throw new NotFoundException(`Post with ID ${postId} does not exist`);
-    }
-
-    // PostgreSQL에서 직접 증가 (동시성 안전)
+  async addLikes(postId: number, viewerRole: RolesEnum | null = null) {
     const result = await this.postRepo
       .createQueryBuilder()
       .update()
       .set({ likes: () => 'likes + 1' }) // ← 꼭 따옴표 필요: "likes"는 컬럼명. 원자성을 가지는 태스크
       .where('id = :id', { id: postId })
+      .andWhere('"deletedAt" IS NULL')
+      .andWhere(visiblePostWhere('post_entity', viewerRole))
       .returning('likes') // PostgreSQL에서 현재 값 반환
       .execute();
 
+    if (!result.affected) throw new NotFoundException('Post not found');
     return { id: postId, likes: result.raw[0].likes };
   }
 
-  async addView(postId: number) {
-    const existingPost = await this.postRepo.findOne({ where: { id: postId } });
-
-    if (!existingPost) {
-      throw new NotFoundException(`Post with ID ${postId} does not exist`);
-    }
-
+  async addView(postId: number, viewerRole: RolesEnum | null = null) {
     // PostgreSQL에서 직접 증가 (동시성 안전)
     const result = await this.postRepo
       .createQueryBuilder()
       .update() // 업데이트문으로 전환
       .set({ view: () => 'view + 1' }) // 업데이트할 컬럼과 업데이트 로직
       .where('id = :id', { id: postId })
-      .returning('view') // 따로 select문을 쓰지 않아도 현재 값 반환. POSTGRESQL의 고유 문법
+      .andWhere('"deletedAt" IS NULL')
+      .andWhere(visiblePostWhere('post_entity', viewerRole))
+      .returning(['view', 'readPermission', 'postVisibility'])
       .execute();
 
-    return { id: postId, view: result.raw[0].view };
+    if (!result.affected) throw new NotFoundException('Post not found');
+    const row = result.raw[0];
+    return {
+      id: postId,
+      view: effectiveVisibility(row, viewerRole).views ? row.view : null,
+    };
   }
 
   // USER 등급 유저의 모든 포스트 삭제 (스케줄링용)

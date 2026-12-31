@@ -1,4 +1,5 @@
 import { PostsService } from './posts.service';
+import { randomUUID } from 'node:crypto';
 import { ExtractSeries1797800100000 } from '../migrations/1797800100000-ExtractSeries';
 import { DataSource } from 'typeorm';
 import { validate } from 'class-validator';
@@ -12,6 +13,8 @@ import { AddPostSeries1797800000000 } from '../migrations/1797800000000-AddPostS
 import { PostEntity } from './entities/post.entity';
 import { checkOrder, saveWithSeries } from './post-series';
 import { UpdatePostDto } from './dto/update-post.dto';
+import { normalizePostVisibility } from './util/postVisibility';
+import { PostVisibility1798600000000 } from '../migrations/1798600000000-PostVisibility';
 
 const host = RolesEnum.HOST;
 describe('시리즈 순서', () => {
@@ -61,6 +64,8 @@ const pgTest = /^\/private\/tmp\/blog-order\.[a-zA-Z0-9]+$/.test(socket ?? '')
 pgTest(
   'PostgreSQL 마이그레이션, 삽입·교환·이동·해제·삭제, 원자적 경합',
   async () => {
+    // 동시 편집은 여러 연결을 사용한다. 단일 트랜잭션 대신 테스트별로 스키마를 격리한다.
+    const schema = 'post_order_' + randomUUID().replaceAll('-', '');
     const db = await new DataSource({
       type: 'postgres',
       host: socket,
@@ -68,7 +73,8 @@ pgTest(
       username: 'postgres',
       database: 'postgres',
       entities: [__dirname + '/../*/entities/*.entity.ts'],
-      synchronize: true,
+      schema,
+      extra: { options: `-c search_path=${schema}` },
     }).initialize();
     const repo = db.getRepository(PostEntity);
     const runner = db.createQueryRunner();
@@ -79,7 +85,9 @@ pgTest(
       ).map((p) => [p.title, p.series?.slug ?? null, p.episode]);
     const write = (p: PostEntity, seriesSlug: string, seriesOrder: number[]) =>
       saveWithSeries(repo, p, { seriesSlug, seriesOrder }, host);
+    await runner.createSchema(schema);
     try {
+      await db.synchronize();
       const migration = new AddPostSeries1797800000000();
       const extract = new ExtractSeries1797800100000();
       await extract.down(runner);
@@ -95,6 +103,17 @@ pgTest(
         await runner.query('SELECT "seriesSlug", episode FROM post_entity'),
       ).toEqual([{ seriesSlug: 'old', episode: 1 }]);
       await extract.up(runner);
+      // 기존 글은 새 등급별 기본값을 적용하지 않고, 전환 이전의 마스킹을 유지한다.
+      const visibility = new PostVisibility1798600000000();
+      await visibility.down(runner);
+      await runner.query(`INSERT INTO post_entity (title, content, "readPermission") VALUES
+        ('legacy','x','guest'), ('legacy','x','member'), ('legacy','x','host')`);
+      await visibility.up(runner);
+      const migrated = await repo.find({ order: { id: 'ASC' } });
+      expect(migrated.map((p) => p.postVisibility)).toEqual([
+        normalizePostVisibility(null),
+        ...Array(3).fill(normalizePostVisibility(RolesEnum.MEMBER)),
+      ]);
       await repo.delete({ title: 'legacy' });
       const a = post('A'),
         b = post('B');
@@ -167,6 +186,50 @@ pgTest(
           seriesSlug: 's',
         },
       ]);
+      // 1화가 숨겨져도 2화가 첫 페이지에 나오며, 원본 회차 번호는 그대로다.
+      await repo.update(a.id, {
+        readPermission: host,
+        postVisibility: normalizePostVisibility(host),
+      });
+      expect(await service.findPosts(1, 1, {})).toMatchObject({
+        totalCount: 1,
+        totalPages: 1,
+        data: [{ id: b.id, episode: 1, seriesCount: 1 }],
+      });
+      expect(await service.findSeriesEpisodes(a.seriesId)).toMatchObject([
+        { id: b.id, episode: 1, seriesCount: 1 },
+      ]);
+      expect(await service.findSeriesEpisodes(a.seriesId, host)).toMatchObject([
+        { id: a.id, episode: 1, seriesCount: 2 },
+        { id: b.id, episode: 2, seriesCount: 2 },
+      ]);
+      await expect(service.addView(a.id)).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(service.addLikes(a.id)).rejects.toMatchObject({
+        status: 404,
+      });
+      expect(await service.addView(a.id, host)).toEqual({ id: a.id, view: 1 });
+      await repo.update(a.id, {
+        postVisibility: {
+          ...normalizePostVisibility(RolesEnum.MEMBER),
+          preset: 'custom',
+          category: false,
+          views: false,
+        },
+      });
+      expect(await service.addView(a.id)).toEqual({ id: a.id, view: null });
+      expect(await service.findPosts(1, 1, {})).toMatchObject({
+        totalCount: 2,
+      });
+      expect(await service.findPosts(1, 1, { type: 'dev' })).toMatchObject({
+        totalCount: 1,
+        data: [{ id: b.id }],
+      });
+      await repo.update(a.id, {
+        readPermission: null,
+        postVisibility: normalizePostVisibility(null),
+      });
       await write(a, 't', [a.id]);
       expect(b.id).toBeDefined();
       await saveWithSeries(repo, a, { seriesSlug: null }, host);
@@ -192,6 +255,7 @@ pgTest(
         code: '23505',
       });
     } finally {
+      await runner.dropSchema(schema, false, true);
       await runner.release();
       await db.destroy();
     }

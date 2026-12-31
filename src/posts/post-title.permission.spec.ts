@@ -15,6 +15,7 @@ import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 import { PostEntity } from './entities/post.entity';
 import { PostsController } from './posts.controller';
 import { PostsService } from './posts.service';
+import { normalizePostVisibility } from './util/postVisibility';
 
 describe('독자 등급별 글 제목과 미리보기', () => {
   let app: INestApplication;
@@ -25,6 +26,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
   const posts = levels.map((readPermission, id) => ({
     id,
     readPermission,
+    postVisibility: normalizePostVisibility(MEMBER),
     title: '제목-' + id,
     previewText: '미리보기-' + id,
     content: '원본 본문',
@@ -63,7 +65,14 @@ describe('독자 등급별 글 제목과 미리보기', () => {
       builder[key] = () => builder;
     const postRepo = {
       createQueryBuilder: () => builder,
-      findOne: async () => posts[3],
+      findOne: async ({ where }) =>
+        where.id === 99
+          ? {
+              ...posts[3],
+              id: 99,
+              postVisibility: normalizePostVisibility(HOST),
+            }
+          : posts[3],
       find: async () => [posts[3]],
     };
     const commentRepo = {
@@ -96,6 +105,17 @@ describe('독자 등급별 글 제목과 미리보기', () => {
   });
   afterAll(() => app.close());
 
+  it.each(['', '/related', '/adjacent'])(
+    '숨긴 글의 직접 주소 /posts/99%s에서도 원본을 반환하지 않는다',
+    async (suffix) => {
+      role = MEMBER;
+      const res = await request(app.getHttpServer())
+        .get('/posts/99' + suffix)
+        .expect(404);
+      expect(res.text).not.toMatch(/제목-3|원본 본문|미리보기-3/);
+    },
+  );
+
   it('게시 요청을 재시도할 때도 현재 등급으로 기존 글의 제목을 판정한다', async () => {
     role = MEMBER;
     const response = await request(app.getHttpServer())
@@ -111,6 +131,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
       title: '잠긴 글',
       previewText: '잠긴 글의 원본 요약',
       readPermission: MEMBER,
+      postVisibility: normalizePostVisibility(MEMBER),
     });
     expect(PostListItemResponseDto.fromEntity(post, GUEST).previewText).toBe(
       lockedPreview,

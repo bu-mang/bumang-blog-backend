@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Param,
   Delete,
   Post,
@@ -53,12 +54,16 @@ export class UsersController {
   // 유저 한 명 찾기
   @UseGuards(JwtAuthGuard)
   @Get('me')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     summary: '내 정보 조회',
     description: '로그인한 유저 자신의 정보를 조회합니다.',
   })
   async findMyProfile(@CurrentUser() user?: CurrentUserDto) {
-    const userInfo = await this.usersService.findOneUserById(user.userId);
+    const userInfo = await this.usersService.findOneUserById(
+      user.userId,
+      user.role,
+    );
 
     return plainToInstance(UserEntity, userInfo);
   }
@@ -66,12 +71,16 @@ export class UsersController {
   // 유저 한 명 찾기
   @UseGuards(JwtAuthGuard)
   @Get(':id') // 200 OK
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     summary: '특정 유저 조회',
     description: '특정 유저를 조회합니다.',
   })
-  async findOneUserById(@Param('id', ParseIntPipe) id: number) {
-    const user = await this.usersService.findOneUserById(id);
+  async findOneUserById(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() viewer: CurrentUserDto,
+  ) {
+    const user = await this.usersService.findOneUserById(id, viewer.role);
 
     return plainToInstance(UserEntity, user);
   }
@@ -100,8 +109,13 @@ export class UsersController {
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateUserDto: UpdateUserDto,
+    @CurrentUser() viewer: CurrentUserDto,
   ) {
-    const user = await this.usersService.updateUser(id, updateUserDto);
+    const user = await this.usersService.updateUser(
+      id,
+      updateUserDto,
+      viewer.role,
+    );
     return plainToInstance(UserEntity, user);
   }
 

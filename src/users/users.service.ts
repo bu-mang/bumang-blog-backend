@@ -9,6 +9,8 @@ import { Repository } from 'typeorm';
 
 import { UserEntity } from './entities/user.entity';
 import { PostEntity } from 'src/posts/entities/post.entity';
+import { visiblePostWhere } from 'src/posts/util/postVisibility';
+import { RolesEnum } from './const/roles.const';
 import { CommentEntity } from 'src/comments/entities/comment.entity';
 
 import { InjectRepository } from '@nestjs/typeorm';
@@ -40,8 +42,30 @@ export class UsersService {
     });
   }
 
+  // 다른 작성자의 프로필에서도 숨긴 글과 그 댓글이 집계되지 않아야 한다.
+  private async profile(user: UserEntity, viewerRole: RolesEnum | null) {
+    const visible = visiblePostWhere('post', viewerRole);
+    const [postsCount, commentsCount] = await Promise.all([
+      this.postRepo
+        .createQueryBuilder('post')
+        .where('post.authorId = :authorId', { authorId: user.id })
+        .andWhere(visible)
+        .getCount(),
+      this.commentRepo
+        .createQueryBuilder('comment')
+        .innerJoin('comment.post', 'post')
+        .where('comment.authorId = :authorId', { authorId: user.id })
+        .andWhere(visible)
+        .getCount(),
+    ]);
+    return UserDetailResponseDto.fromEntity(user, postsCount, commentsCount);
+  }
+
   // 특정 유저 조회 (아이디로)
-  async findOneUserById(id: number): Promise<UserDetailResponseDto> {
+  async findOneUserById(
+    id: number,
+    viewerRole: RolesEnum | null = null,
+  ): Promise<UserDetailResponseDto> {
     const user = await this.userRepo.findOne({
       where: { id },
     });
@@ -50,17 +74,7 @@ export class UsersService {
       throw new NotFoundException(`User with this ID does not exist`); // 404 에러를 던져줌
     }
 
-    // 연결된 관계가 혹여 없다고 해도 에러가 나지 않고 0이 나옴.
-    const [postsCount, commentsCount] = await Promise.all([
-      this.postRepo.count({
-        where: { author: { id: user.id } },
-      }),
-      this.commentRepo.count({
-        where: { author: { id: user.id } },
-      }),
-    ]);
-
-    return UserDetailResponseDto.fromEntity(user, postsCount, commentsCount);
+    return this.profile(user, viewerRole);
   }
 
   // 특정 유저 조회 (아이디로)
@@ -77,27 +91,19 @@ export class UsersService {
   }
 
   // 특정 유저 조회 (이메일로)
-  async findOneUserByEmail(email: string): Promise<UserDetailResponseDto> {
+  async findOneUserByEmail(
+    email: string,
+    viewerRole: RolesEnum | null = null,
+  ): Promise<UserDetailResponseDto> {
     const user = await this.userRepo.findOne({
       where: { email },
-      relations: ['posts', 'comments'],
     });
 
     if (!user) {
       throw new NotFoundException(`User with this Email does not exist`); // 404 에러를 던져줌
     }
 
-    // 연결된 관계가 혹여 없다고 해도 에러가 나지 않고 0이 나옴.
-    const [postsCount, commentsCount] = await Promise.all([
-      this.postRepo.count({
-        where: { author: { id: user.id } },
-      }),
-      this.commentRepo.count({
-        where: { author: { id: user.id } },
-      }),
-    ]);
-
-    return UserDetailResponseDto.fromEntity(user, postsCount, commentsCount);
+    return this.profile(user, viewerRole);
   }
 
   // 특정 유저 조회 (이메일로, 비밀번호, 리프레시토큰 포함)
@@ -116,27 +122,17 @@ export class UsersService {
   // 특정 유저 조회 (닉네임으로)
   async findOneUserByNickname(
     nickname: string,
+    viewerRole: RolesEnum | null = null,
   ): Promise<UserDetailResponseDto> {
     const user = await this.userRepo.findOne({
       where: { nickname },
-      relations: ['posts', 'comments'],
     });
 
     if (!user) {
       throw new UnauthorizedException(`User with this Email does not exist`); // 404 에러를 던져줌
     }
 
-    // 연결된 관계가 혹여 없다고 해도 에러가 나지 않고 0이 나옴.
-    const [postsCount, commentsCount] = await Promise.all([
-      this.postRepo.count({
-        where: { author: { id: user.id } },
-      }),
-      this.commentRepo.count({
-        where: { author: { id: user.id } },
-      }),
-    ]);
-
-    return UserDetailResponseDto.fromEntity(user, postsCount, commentsCount);
+    return this.profile(user, viewerRole);
   }
 
   // 사용가능한 이메일인지 여부
@@ -203,6 +199,7 @@ export class UsersService {
   async updateUser(
     id: number,
     dto: UpdateUserDto,
+    viewerRole: RolesEnum | null = null,
   ): Promise<UserDetailResponseDto> {
     const { email, nickname } = dto;
     if (email === undefined && nickname === undefined) {
@@ -269,17 +266,7 @@ export class UsersService {
     // 성공
     this.appLoggerService.logUser('user_updated', id, dto.email, true);
 
-    // 연결된 관계가 혹여 없다고 해도 에러가 나지 않고 0이 나옴.
-    const [postsCount, commentsCount] = await Promise.all([
-      this.postRepo.count({
-        where: { author: { id: updated.id } },
-      }),
-      this.commentRepo.count({
-        where: { author: { id: updated.id } },
-      }),
-    ]);
-
-    return UserDetailResponseDto.fromEntity(updated, postsCount, commentsCount);
+    return this.profile(updated, viewerRole);
   }
 
   // 유저 삭제 (host 전용). 종속 데이터를 정리해 FK 제약을 안전하게 통과시킨다.

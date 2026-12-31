@@ -11,6 +11,8 @@ import { TagsEntity } from './entities/tag.entity';
 import { GroupEntity } from 'src/categories/entities/group.entity';
 import { CommonTagResponseDto } from './dto/common-tag-response.dto';
 import { resolveSlug } from 'src/common/util/slugify';
+import { visibleTags } from './visibleTags';
+import { RolesEnum } from 'src/users/const/roles.const';
 
 @Injectable()
 export class TagsService {
@@ -55,22 +57,20 @@ export class TagsService {
     return CommonTagResponseDto.fromEntity(tag);
   }
 
-  // 2. 모든 태그 조회
-  async findAllTag() {
-    const tags = await this.tagRepo.find({
-      relations: ['group'],
-      order: { id: 'ASC' },
-    });
+  // 2. 태그 목록 조회
+  async findAllTag(viewerRole: RolesEnum | null = null) {
+    const tags = await visibleTags(this.tagRepo, viewerRole)
+      .orderBy('tag.id', 'ASC')
+      .getMany();
 
     return tags.map(CommonTagResponseDto.fromEntity);
   }
 
   // 3. 태그 하나 조회
-  async findOneTag(id: number) {
-    const tag = await this.tagRepo.findOne({
-      where: { id },
-      relations: ['posts', 'group'],
-    });
+  async findOneTag(id: number, viewerRole: RolesEnum | null = null) {
+    const tag = await visibleTags(this.tagRepo, viewerRole)
+      .where('tag.id = :id', { id })
+      .getOne();
 
     if (!tag) {
       throw new NotFoundException(`Tag with ID ${id} not found`);

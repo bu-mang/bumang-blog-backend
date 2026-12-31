@@ -31,11 +31,19 @@ describe('회원 API 권한', () => {
   const userRepo = {
     find: jest.fn(async () => [stored]),
     findOne: jest.fn(async ({ where }) => (where.id ? stored : null)),
-    update: jest.fn(async (..._args: unknown[]) => ({ affected: 1 })),
+    update: jest
+      .fn<Promise<{ affected: number }>, [number, object]>()
+      .mockResolvedValue({ affected: 1 }),
     create: jest.fn((v) => v),
     save: jest.fn(async (v) => ({ ...v, id: 8 })),
   };
-  const countRepo = { count: async () => 0 };
+  const countRepo = {
+    createQueryBuilder: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    getCount: async () => 0,
+  };
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({

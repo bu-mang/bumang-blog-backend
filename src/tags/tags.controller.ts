@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Body,
   Patch,
@@ -14,6 +15,9 @@ import { TagsService } from './tags.service';
 import { CreateTagDto } from './dto/create-tag.dto';
 import { UpdateTagDto } from './dto/update-tag.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from 'src/auth/guards/optional-jwt.guard';
+import { CurrentUser } from 'src/common/decorator/current-user.decorator';
+import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { Roles } from 'src/auth/decorators/roles.decorator';
@@ -34,21 +38,28 @@ export class TagsController {
   }
 
   @Get()
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
-    summary: '모든 태그 조회',
-    description: '모든 태그를 조회합니다.',
+    summary: '독자에게 표시되는 태그 조회',
+    description: '호스트는 편집을 위해 사용하지 않는 태그도 조회합니다.',
   })
-  async findAllTag() {
-    return await this.tagsService.findAllTag();
+  async findAllTag(@CurrentUser() user?: CurrentUserDto) {
+    return this.tagsService.findAllTag(user?.role);
   }
 
   @Get(':id')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '특정 태그 조회',
     description: '특정 태그를 조회합니다.',
   })
-  async findOneTag(@Param('id', ParseIntPipe) id: number) {
-    return await this.tagsService.findOneTag(id);
+  async findOneTag(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user?: CurrentUserDto,
+  ) {
+    return this.tagsService.findOneTag(id, user?.role);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

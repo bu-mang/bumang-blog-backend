@@ -1,6 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
+import {
+  normalizePostVisibility,
+  PostVisibility,
+} from '../util/postVisibility';
 
 export class CategorySimplifiedResponse {
   @ApiProperty()
@@ -74,6 +78,13 @@ export class PostDetailResponseDto {
 
   @ApiProperty({ enum: RolesEnum, nullable: true })
   readPermission: RolesEnum | null;
+
+  @ApiProperty({
+    type: Object,
+    required: false,
+    description: '작성자와 주인에게만 제공하는 편집용 노출 설정',
+  })
+  postVisibility?: PostVisibility;
 
   @ApiProperty({
     description:
@@ -152,6 +163,11 @@ export class PostDetailResponseDto {
     dto.readPermission = post.readPermission;
     if (overrides?.includeBlockAudienceMap) {
       dto.blockAudienceMap = post.blockAudienceMap ?? {};
+      dto.postVisibility = normalizePostVisibility(
+        post.readPermission,
+        undefined,
+        post,
+      );
     }
     if (overrides?.blockAudienceLabels) {
       dto.blockAudienceLabels = overrides.blockAudienceLabels;

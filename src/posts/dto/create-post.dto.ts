@@ -13,8 +13,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  ValidateIf,
+  ValidateBy,
 } from 'class-validator';
 import { RolesEnum } from 'src/users/const/roles.const';
+import { isPostVisibility, PostVisibility } from '../util/postVisibility';
 
 export class CreatePostDto {
   @ApiProperty({
@@ -105,6 +108,33 @@ export class CreatePostDto {
   @IsOptional()
   @IsEnum(RolesEnum)
   readPermission: RolesEnum | null;
+
+  @ApiProperty({
+    type: Object,
+    required: false,
+    description:
+      '본문 열람 권한이 없는 독자에게 제공할 목록 항목. 전체 공개는 모든 항목을 표시합니다.',
+    example: {
+      preset: 'masked',
+      listed: true,
+      thumbnail: true,
+      title: false,
+      preview: false,
+      tags: true,
+      category: true,
+      date: true,
+      views: true,
+    },
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @ValidateBy({
+    name: 'postVisibility',
+    validator: {
+      validate: isPostVisibility,
+      defaultMessage: () => '글 노출 설정을 확인하세요.',
+    },
+  })
+  postVisibility?: PostVisibility;
 
   @ApiProperty({
     required: false,

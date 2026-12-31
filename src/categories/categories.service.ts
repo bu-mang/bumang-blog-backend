@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 
 import { CategoryEntity } from './entities/category.entity';
@@ -15,6 +15,10 @@ import { UpdateGroupDto } from './dto/update-group.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { GroupedMenuTreeResponseDto } from './dto/grouped-menu-tree.dto';
 import { PostEntity } from 'src/posts/entities/post.entity';
+import {
+  effectiveVisibility,
+  visiblePostWhere,
+} from 'src/posts/util/postVisibility';
 import {
   postReference,
   postReferenceSelect,
@@ -196,7 +200,9 @@ export class CategoriesService {
 
     return categories.map((category) => ({
       ...category,
-      posts: category.posts.map((post) => postReference(post, viewerRole)),
+      posts: category.posts
+        .filter((post) => effectiveVisibility(post, viewerRole).category)
+        .map((post) => postReference(post, viewerRole)),
     }));
   }
 
@@ -341,26 +347,25 @@ export class CategoriesService {
   }
 
   // 메뉴트리 조회
-  async findGroupedCategoryTree() {
+  async findGroupedCategoryTree(viewerRole: RolesEnum | null = null) {
     const groups = await this.groupRepo.find({
       order: { order: 'ASC' },
       relations: ['categories'],
     });
 
-    // 병렬로 비동기 작업 실행 후 한 번에 기다림
-    return await Promise.all(
-      groups.map(async (group) => {
-        const categoryIds = group.categories.map((c) => c.id);
-
-        const totalPostsCount = await this.postRepo.count({
-          where: {
-            category: { id: In(categoryIds) },
-          },
-        });
-
-        // GroupedMenuTreeResponseDto
-        return GroupedMenuTreeResponseDto.fromEntity(group, totalPostsCount);
-      }),
+    // 필터에서 보이지 않는 글은 그룹의 편수에도 넣지 않는다.
+    const rows = await this.postRepo
+      .createQueryBuilder('post')
+      .innerJoin('post.category', 'category')
+      .innerJoin('category.group', 'parent')
+      .select('parent.id', 'id')
+      .addSelect('COUNT(*)', 'count')
+      .where(visiblePostWhere('post', viewerRole, 'category'))
+      .groupBy('parent.id')
+      .getRawMany<{ id: number; count: string }>();
+    const counts = new Map(rows.map(({ id, count }) => [id, Number(count)]));
+    return groups.map((group) =>
+      GroupedMenuTreeResponseDto.fromEntity(group, counts.get(group.id) ?? 0),
     );
   }
 }

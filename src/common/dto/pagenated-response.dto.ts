@@ -27,7 +27,8 @@ export class PaginatedResponseDto<T> {
     subject?: string,
   ) {
     this.totalCount = totalCount;
-    this.pageSize = pageSize; //
+    this.pageSize = pageSize;
+    this.totalPages = pageSize > 0 ? Math.ceil(totalCount / pageSize) : 0;
     this.currentPage = currentPage;
     this.data = data;
     this.subject = subject;

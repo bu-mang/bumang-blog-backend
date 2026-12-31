@@ -36,10 +36,10 @@ export class CommentsService {
       order: { id: 'ASC' },
     });
 
-    return comments.map((comment) => ({
-      ...comment,
-      post: comment.post ? postReference(comment.post, viewerRole) : null,
-    }));
+    return comments.flatMap((comment) => {
+      const post = comment.post && postReference(comment.post, viewerRole);
+      return post ? [{ ...comment, post }] : [];
+    });
   }
 
   // 2. 댓글 하나 조회
@@ -69,7 +69,8 @@ export class CommentsService {
       select: postReferenceSelect,
     });
 
-    if (!post) {
+    const reference = post && postReference(post, viewerRole);
+    if (!reference) {
       throw new NotFoundException(`Post with ID ${postId} does not exist.`);
     }
 
@@ -83,7 +84,7 @@ export class CommentsService {
       post,
     });
     const saved = await this.commentRepo.save(comment);
-    return { ...saved, post: postReference(post, viewerRole) };
+    return { ...saved, post: reference };
   }
 
   // 4. 특정 댓글 수정하기

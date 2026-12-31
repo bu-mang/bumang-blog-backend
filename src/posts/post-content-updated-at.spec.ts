@@ -7,6 +7,7 @@ import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 it('목록과 상세에서 편집 시각을 노출하고 기존 글의 미상 값은 보존한다', () => {
   for (const date of [null, new Date()]) {
     const post = Object.assign(new PostEntity(), {
+      readPermission: null,
       tags: [],
       contentUpdatedAt: date,
     });

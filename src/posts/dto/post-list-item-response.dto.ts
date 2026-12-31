@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { PostTypeEnum } from '../const/type.const';
-import { canReadPost } from '../util/canReadPost';
+import { effectiveVisibility, Visibility } from '../util/postVisibility';
 import { LOCKED_POST_TITLE } from '../util/postReference';
 
 export class PostListItemResponseDto {
@@ -11,7 +11,7 @@ export class PostListItemResponseDto {
 
   @ApiProperty({
     example: '프로젝트 후기',
-    description: '본문 열람 권한이 없으면 “잠긴 글”로 표시합니다.',
+    description: '제목을 가리는 글은 “잠긴 글”로 표시합니다.',
   })
   title: string;
 
@@ -27,7 +27,7 @@ export class PostListItemResponseDto {
   @ApiProperty({
     type: Number,
     nullable: true,
-    description: '시리즈 전체 활성 편수',
+    description: '독자에게 표시되는 시리즈 편수',
   })
   seriesCount: number | null;
 
@@ -35,19 +35,21 @@ export class PostListItemResponseDto {
   episode: number | null;
 
   @ApiProperty({
-    description:
-      '본문 열람 권한이 없으면 미리보기 전체를 안내 문구로 대체합니다.',
+    description: '미리보기를 가리는 글은 전체를 안내 문구로 대체합니다.',
   })
   previewText: string;
 
-  @ApiProperty()
-  createdAt: Date;
+  @ApiProperty({ type: Object, description: '현재 독자에게 공개하는 항목' })
+  visibility: Visibility;
+
+  @ApiProperty({ type: Date, nullable: true })
+  createdAt: Date | null;
 
   @ApiProperty({ type: Date, nullable: true })
   contentUpdatedAt: Date | null;
 
-  @ApiProperty({ example: 'React' })
-  categoryLabel: string;
+  @ApiProperty({ type: String, example: 'React', nullable: true })
+  categoryLabel: string | null;
 
   @ApiProperty({ example: 1, nullable: true, description: '카테고리 id' })
   categoryId: number | null;
@@ -59,8 +61,8 @@ export class PostListItemResponseDto {
   })
   categorySlug: string | null;
 
-  @ApiProperty({ example: 'Frontend' })
-  groupLabel: string;
+  @ApiProperty({ type: String, example: 'Frontend', nullable: true })
+  groupLabel: string | null;
 
   @ApiProperty({ example: 1, nullable: true, description: '그룹 id' })
   groupId: number | null;
@@ -97,44 +99,61 @@ export class PostListItemResponseDto {
   @ApiProperty({ required: false, example: '0' })
   score?: number;
 
-  @ApiProperty()
-  thumbnailUrl: string;
+  @ApiProperty({ type: String, nullable: true })
+  thumbnailUrl: string | null;
 
   @ApiProperty({
     example: 'life',
     enum: PostTypeEnum,
+    nullable: true,
   })
-  type: PostTypeEnum;
+  type: PostTypeEnum | null;
 
-  @ApiProperty({ example: 0, description: '조회수' })
-  view: number;
+  @ApiProperty({
+    type: Number,
+    example: 0,
+    description: '조회수',
+    nullable: true,
+  })
+  view: number | null;
 
   static fromEntity(
     post: PostEntity & { score?: number },
     viewerRole: RolesEnum | null = null,
   ): PostListItemResponseDto {
     const dto = new PostListItemResponseDto();
-    const readable = canReadPost(post.readPermission, viewerRole);
+    const visible = effectiveVisibility(post, viewerRole);
+    const category = visible.category ? post.category : null;
+    dto.visibility = visible;
     dto.id = post.id;
-    dto.title = readable ? post.title : LOCKED_POST_TITLE;
-    dto.previewText = readable
+    dto.title = visible.title ? post.title : LOCKED_POST_TITLE;
+    dto.previewText = visible.preview
       ? post.previewText
       : '열람 권한이 필요한 글입니다';
+    // 제목을 감춘 글은 공개한 미리보기 안에서도 제목을 가린다.
+    if (visible.preview && !visible.title && post.title && dto.previewText) {
+      dto.previewText = dto.previewText.replaceAll(
+        post.title,
+        LOCKED_POST_TITLE,
+      );
+    }
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
-    dto.seriesCount = post.series?.episodeCount ?? null;
+    dto.seriesCount = null;
     dto.episode = post.episode ?? null;
-    dto.createdAt = post.createdAt;
-    dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
-    dto.categoryLabel = post.category?.label ?? null;
-    dto.categoryId = post.category?.id ?? null;
-    dto.categorySlug = post.category?.slug ?? null;
-    dto.groupLabel = post.category?.group?.label ?? null;
-    dto.groupId = post.category?.group?.id ?? null;
-    dto.groupSlug = post.category?.group?.slug ?? null;
+    dto.createdAt = visible.date ? post.createdAt : null;
+    dto.contentUpdatedAt = visible.date
+      ? (post.contentUpdatedAt ?? null)
+      : null;
+    dto.categoryLabel = category?.label ?? null;
+    dto.categoryId = category?.id ?? null;
+    dto.categorySlug = category?.slug ?? null;
+    dto.groupLabel = category?.group?.label ?? null;
+    dto.groupId = category?.group?.id ?? null;
+    dto.groupSlug = category?.group?.slug ?? null;
     dto.tags =
-      post.tags?.map((tag) => ({
+      (visible.tags ? post.tags : [])?.map((tag) => ({
         title: tag.title,
         id: tag.id,
         slug: tag.slug,
@@ -142,9 +161,9 @@ export class PostListItemResponseDto {
     dto.author = post.author?.nickname ?? 'unknown';
     dto.authorRole = post.author?.role ?? null;
     dto.readPermisson = post.readPermission;
-    dto.thumbnailUrl = post.thumbnailUrl;
-    dto.type = post.type;
-    dto.view = post.view ?? 0;
+    dto.thumbnailUrl = visible.thumbnail ? post.thumbnailUrl : null;
+    dto.type = visible.category ? post.type : null;
+    dto.view = visible.views ? (post.view ?? 0) : null;
 
     return dto;
   }

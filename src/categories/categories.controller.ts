@@ -49,12 +49,14 @@ export class CategoriesController {
   }
 
   @Get('groups/menu')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '메뉴 구조 반환',
     description: '그룹과 카테고리의 트리구조를 반환합니다.',
   })
-  async findGroupedCategoryTree() {
-    return this.categoriesService.findGroupedCategoryTree();
+  async findGroupedCategoryTree(@CurrentUser() user?: CurrentUserDto) {
+    return this.categoriesService.findGroupedCategoryTree(user?.role);
   }
 
   @Get('groups/:id')
