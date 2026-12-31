@@ -4,6 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -58,6 +59,7 @@ export class PostsController {
   }
 
   @Get()
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '모든 게시글 조회',
@@ -65,17 +67,22 @@ export class PostsController {
   })
   async findAllPosts(
     @Query() query: FindPostsQueryDto,
-    // @CurrentUser() user?: CurrentUserDto,
+    @CurrentUser() user?: CurrentUserDto,
   ): Promise<PaginatedResponseDto<PostListItemResponseDto>> {
-    return await this.postsService.findPosts(query.pageIndex, query.pageSize, {
-      groupSlug: query.group,
-      categorySlug: query.category,
-      tagSlugs: query.tag,
-      groupId: query.groupId,
-      categoryId: query.categoryId,
-      tagIds: query.tagIds,
-      type: query.type,
-    });
+    return this.postsService.findPosts(
+      query.pageIndex,
+      query.pageSize,
+      {
+        groupSlug: query.group,
+        categorySlug: query.category,
+        tagSlugs: query.tag,
+        groupId: query.groupId,
+        categoryId: query.categoryId,
+        tagIds: query.tagIds,
+        type: query.type,
+      },
+      user?.role,
+    );
   }
 
   @Post()
@@ -95,6 +102,7 @@ export class PostsController {
   }
 
   @Get('series')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RolesEnum.HOST)
   @ApiOperation({ summary: '편집용 연재 및 회차 목록 조회' })
@@ -103,14 +111,19 @@ export class PostsController {
   }
 
   @Get('series/:seriesId/episodes')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: '시리즈 전체 게시글을 회차 순으로 조회' })
   @ApiOkResponse({ type: [PostListItemResponseDto] })
-  findSeriesEpisodes(@Param('seriesId', ParseIntPipe) seriesId: number) {
-    return this.postsService.findSeriesEpisodes(seriesId);
+  findSeriesEpisodes(
+    @Param('seriesId', ParseIntPipe) seriesId: number,
+    @CurrentUser() user?: CurrentUserDto,
+  ) {
+    return this.postsService.findSeriesEpisodes(seriesId, user?.role);
   }
 
   @Get(':id')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     summary: '게시글 상세 조회',
     description: '특정 게시글을 상세 조회합니다.',
@@ -154,17 +167,21 @@ export class PostsController {
   }
 
   @Get(':id/related')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '관련된 포스트 조회',
     description: '특정 게시물에 관련된 포스트를 세 개 조회합니다.',
   })
   async findRelatedPosts(
     @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user?: CurrentUserDto,
   ): Promise<PostListItemResponseDto[]> {
-    return await this.postsService.findRelatedPosts(id);
+    return this.postsService.findRelatedPosts(id, user?.role);
   }
 
   @Get(':id/adjacent')
+  @Header('Cache-Control', 'private, no-store')
   @ApiOperation({
     summary: '인접 포스트 조회',
     description: '특정 게시물의 인접 포스트를 조회합니다.',

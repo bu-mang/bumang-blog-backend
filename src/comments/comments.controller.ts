@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Post,
@@ -10,6 +11,9 @@ import {
 import { CommentsService } from './comments.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from 'src/auth/guards/optional-jwt.guard';
+import { CurrentUser } from 'src/common/decorator/current-user.decorator';
+import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 import { IsOwner } from 'src/auth/decorators/is-owner.decorator';
 import { IsOwnerGuard } from 'src/auth/guards/is-owner.guard';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -24,12 +28,17 @@ export class CommentsController {
    * @COMMENTS
    */
   @Get('post/:id')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '코멘트 조회',
     description: '특정 게시물에 달린 코멘트 조회합니다.',
   })
-  async findAllGroups(@Param('id', ParseIntPipe) id: number) {
-    return await this.commentsService.findCommentsInPostDetail(id);
+  async findAllGroups(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user?: CurrentUserDto,
+  ) {
+    return this.commentsService.findCommentsInPostDetail(id, user?.role);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -41,8 +50,9 @@ export class CommentsController {
   async createOneComment(
     @Param('id', ParseIntPipe) id: number,
     @Body() { content }: CreateCommentDto,
+    @CurrentUser() user: CurrentUserDto,
   ) {
-    return await this.commentsService.createOneComment(id, { content });
+    return this.commentsService.createOneComment(id, { content }, user.role);
   }
 
   @UseGuards(JwtAuthGuard, IsOwnerGuard)

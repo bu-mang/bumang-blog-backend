@@ -4,10 +4,8 @@ export function canReadPost(
   postReadPermission: RolesEnum | null,
   userRole?: RolesEnum | null,
 ): boolean {
-  console.log(userRole, postReadPermission, 'userRole, postReadPermission');
-
-  // 공개 포스트는 누구나 읽기 가능
-  if (!postReadPermission) {
+  // 일부 컬럼만 조회할 때 빠진 권한 값은 공개로 간주하지 않는다.
+  if (postReadPermission === null) {
     return true;
   }
 

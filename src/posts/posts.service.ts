@@ -100,17 +100,18 @@ export class PostsService {
       .where('post.deletedAt IS NULL');
   }
 
-  private listDtos(posts: PostEntity[]) {
+  private listDtos(posts: PostEntity[], viewerRole: RolesEnum | null) {
     return posts.map((post) => {
       post.tags = [...(post.tags ?? [])].sort((a, b) =>
         a.title.localeCompare(b.title),
       );
-      return PostListItemResponseDto.fromEntity(post);
+      return PostListItemResponseDto.fromEntity(post, viewerRole);
     });
   }
 
   async findSeriesEpisodes(
     seriesId: number,
+    viewerRole: RolesEnum | null = null,
   ): Promise<PostListItemResponseDto[]> {
     const posts = await this.listQuery()
       // 목차는 페이지 제한이 없으므로 본문을 읽거나 글마다 전체 편수를 세지 않는다.
@@ -145,7 +146,7 @@ export class PostsService {
       .andWhere('post.seriesId = :seriesId', { seriesId })
       .orderBy('post.episode', 'ASC')
       .getMany();
-    return this.listDtos(posts).map((dto) => ({
+    return this.listDtos(posts, viewerRole).map((dto) => ({
       ...dto,
       seriesCount: posts.length,
     }));
@@ -168,7 +169,7 @@ export class PostsService {
       tagIds?: number[];
       type?: string;
     },
-    // currentUser: CurrentUserDto | null = null,
+    viewerRole: RolesEnum | null = null,
   ): Promise<PaginatedResponseDto<PostListItemResponseDto>> {
     const {
       groupSlug,
@@ -216,7 +217,7 @@ export class PostsService {
 
     const [posts, totalCount] = await query.getManyAndCount();
 
-    const postDtos = this.listDtos(posts);
+    const postDtos = this.listDtos(posts, viewerRole);
 
     let subject = '';
 
@@ -297,7 +298,7 @@ export class PostsService {
         authorId,
       );
       if (alreadyCreated) {
-        return CreatePostResponseDto.fromEntity(alreadyCreated);
+        return CreatePostResponseDto.fromEntity(alreadyCreated, user.role);
       }
     }
 
@@ -401,13 +402,13 @@ export class PostsService {
           authorId,
         );
         if (alreadyCreated) {
-          return CreatePostResponseDto.fromEntity(alreadyCreated);
+          return CreatePostResponseDto.fromEntity(alreadyCreated, user.role);
         }
       }
       throw err;
     }
 
-    return CreatePostResponseDto.fromEntity(post);
+    return CreatePostResponseDto.fromEntity(post, user.role);
   }
 
   // 멱등 키로 이미 생성된 글을 찾는다. (응답 DTO 생성을 위해 category 관계까지 로드)
@@ -729,7 +730,10 @@ export class PostsService {
     return DeletePostResponseDto.fromEntity(existingPost);
   }
 
-  async findRelatedPosts(postId: number): Promise<PostListItemResponseDto[]> {
+  async findRelatedPosts(
+    postId: number,
+    viewerRole: RolesEnum | null = null,
+  ): Promise<PostListItemResponseDto[]> {
     const targetPost = await this.postRepo.findOne({
       where: { id: postId },
       relations: ['tags', 'category', 'category.group'],
@@ -747,8 +751,7 @@ export class PostsService {
       .leftJoin('category.group', 'group')
       .where('post.id != :id', { id: postId }) // 자기 제외
       .andWhere('post.deletedAt IS NULL') // soft-deleted 글 제외
-      // readPermission 필터는 두지 않는다 — 리스트(findPosts)와 동일하게 제목/미리보기/썸네일은
-      // 권한과 무관하게 내려주고, 본문 접근은 상세 조회(findPostDetail)의 canReadPost에서 막는다.
+      // 추천 순위는 유지하고 각 글의 열람 권한에 따라 응답에서 제목만 가린다.
       .select('post.id', 'id')
       .addSelect(
         // 유사도 점수 계산: "타겟 글과 겹치는 태그 수" * 10 + 카테고리 일치 시 5점 + 그룹 일치 시 1점
@@ -788,16 +791,13 @@ export class PostsService {
       where: { id: In(ranked.map((row) => row.id)) },
       relations: ['series', 'category', 'category.group', 'author', 'tags'],
     });
-    const postById = new Map(posts.map((post) => [post.id, post]));
+    const postById = new Map(
+      this.listDtos(posts, viewerRole).map((post) => [post.id, post]),
+    );
 
     return ranked.flatMap(({ id, score }) => {
-      const post = postById.get(id);
-      if (!post) return [];
-
-      post.tags = [...(post.tags ?? [])].sort((a, b) =>
-        a.title.localeCompare(b.title),
-      );
-      const dto = PostListItemResponseDto.fromEntity(post);
+      const dto = postById.get(id);
+      if (!dto) return [];
       dto.score = score;
       return [dto];
     });
@@ -835,8 +835,12 @@ export class PostsService {
     ]);
 
     return {
-      previous: prevPost ? PostListItemResponseDto.fromEntity(prevPost) : null,
-      next: nextPost ? PostListItemResponseDto.fromEntity(nextPost) : null,
+      previous: prevPost
+        ? PostListItemResponseDto.fromEntity(prevPost, currentUser?.role)
+        : null,
+      next: nextPost
+        ? PostListItemResponseDto.fromEntity(nextPost, currentUser?.role)
+        : null,
     };
   }
 

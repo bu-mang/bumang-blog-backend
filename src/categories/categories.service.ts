@@ -15,6 +15,11 @@ import { UpdateGroupDto } from './dto/update-group.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { GroupedMenuTreeResponseDto } from './dto/grouped-menu-tree.dto';
 import { PostEntity } from 'src/posts/entities/post.entity';
+import {
+  postReference,
+  postReferenceSelect,
+} from 'src/posts/util/postReference';
+import { RolesEnum } from 'src/users/const/roles.const';
 import { resolveSlug } from 'src/common/util/slugify';
 
 @Injectable()
@@ -182,13 +187,17 @@ export class CategoriesService {
    * @CATEGORIES
    */
   // 1. 전체 카테고리 조회 (JSON 계층구조 표현 | raw)
-  async findAllCategoryRaw() {
+  async findAllCategoryRaw(viewerRole: RolesEnum | null = null) {
     const categories = await this.categoryRepo.find({
       relations: ['group', 'posts'],
+      select: { posts: postReferenceSelect },
       order: { order: 'ASC' },
     });
 
-    return categories;
+    return categories.map((category) => ({
+      ...category,
+      posts: category.posts.map((post) => postReference(post, viewerRole)),
+    }));
   }
 
   // 2. 단일 카테고리 추가

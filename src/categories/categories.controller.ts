@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -16,6 +17,9 @@ import { CreateGroupDto } from './dto/create-group.dto';
 import { UpdateGroupDto } from './dto/update-group.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from 'src/auth/guards/optional-jwt.guard';
+import { CurrentUser } from 'src/common/decorator/current-user.decorator';
+import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
 import { Roles } from 'src/auth/decorators/roles.decorator';
 import { RolesEnum } from 'src/users/const/roles.const';
@@ -111,13 +115,15 @@ export class CategoriesController {
    * @CATEGORIES
    */
   @Get() // 200 OK
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({
     summary: '모든 카테고리 조회',
     description: '모든 카테고리 데이터를 조회합니다.',
   })
   @ApiExcludeEndpoint() // 스웨거에 제외
-  async findAllCategories() {
-    return await this.categoriesService.findAllCategoryRaw();
+  async findAllCategories(@CurrentUser() user?: CurrentUserDto) {
+    return this.categoriesService.findAllCategoryRaw(user?.role);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

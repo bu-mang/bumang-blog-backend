@@ -2,12 +2,16 @@ import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { PostTypeEnum } from '../const/type.const';
+import { postReference } from '../util/postReference';
 
 export class PostListItemResponseDto {
   @ApiProperty({ example: 0 })
   id: number;
 
-  @ApiProperty({ example: '제목: 프로젝트 후기' })
+  @ApiProperty({
+    example: '프로젝트 후기',
+    description: '본문 열람 권한이 없으면 “잠긴 글”로 표시합니다.',
+  })
   title: string;
 
   @ApiProperty({ type: String, nullable: true, example: 'c-study' })
@@ -103,16 +107,21 @@ export class PostListItemResponseDto {
 
   static fromEntity(
     post: PostEntity & { score?: number },
+    viewerRole: RolesEnum | null = null,
   ): PostListItemResponseDto {
     const dto = new PostListItemResponseDto();
     dto.id = post.id;
-    dto.title = post.title;
+    dto.title = postReference(post, viewerRole).title;
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
     dto.seriesCount = post.series?.episodeCount ?? null;
     dto.episode = post.episode ?? null;
-    dto.previewText = post.previewText;
+    // 미리보기에 제목이 그대로 반복된 경우도 원제목을 보내지 않는다.
+    dto.previewText =
+      post.title && post.title !== dto.title && post.previewText
+        ? post.previewText.replaceAll(post.title, dto.title)
+        : post.previewText;
     dto.createdAt = post.createdAt;
     dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
     dto.categoryLabel = post.category?.label ?? null;

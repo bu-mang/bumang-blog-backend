@@ -9,6 +9,11 @@ import { Repository } from 'typeorm';
 import { UpdateCommentDto } from './dto/update-comment.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { PostEntity } from 'src/posts/entities/post.entity';
+import {
+  postReference,
+  postReferenceSelect,
+} from 'src/posts/util/postReference';
+import { RolesEnum } from 'src/users/const/roles.const';
 
 @Injectable()
 export class CommentsService {
@@ -20,14 +25,21 @@ export class CommentsService {
   ) {}
 
   // 1. 해당 포스트에 맞는 코멘트들을 찾기
-  async findCommentsInPostDetail(postId: number) {
+  async findCommentsInPostDetail(
+    postId: number,
+    viewerRole: RolesEnum | null = null,
+  ) {
     const comments = await this.commentRepo.find({
       where: { post: { id: postId } },
       relations: ['post'],
+      select: { post: postReferenceSelect },
       order: { id: 'ASC' },
     });
 
-    return comments;
+    return comments.map((comment) => ({
+      ...comment,
+      post: comment.post ? postReference(comment.post, viewerRole) : null,
+    }));
   }
 
   // 2. 댓글 하나 조회
@@ -45,11 +57,16 @@ export class CommentsService {
   }
 
   // 3. 댓글 생성하기
-  async createOneComment(postId: number, dto: CreateCommentDto) {
+  async createOneComment(
+    postId: number,
+    dto: CreateCommentDto,
+    viewerRole: RolesEnum | null = null,
+  ) {
     const { content } = dto;
 
     const post = await this.postRepo.findOne({
       where: { id: postId },
+      select: postReferenceSelect,
     });
 
     if (!post) {
@@ -65,7 +82,8 @@ export class CommentsService {
       // author,
       post,
     });
-    return await this.commentRepo.save(comment);
+    const saved = await this.commentRepo.save(comment);
+    return { ...saved, post: postReference(post, viewerRole) };
   }
 
   // 4. 특정 댓글 수정하기
