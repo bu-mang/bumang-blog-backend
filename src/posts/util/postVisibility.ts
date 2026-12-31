@@ -1,112 +1,122 @@
-import { BadRequestException } from '@nestjs/common';
 import { RolesEnum } from 'src/users/const/roles.const';
-import { canReadPost } from './canReadPost';
 
-const info = {
-  listed: true,
-  thumbnail: true,
-  title: true,
-  preview: true,
-  tags: true,
-  category: true,
-  date: true,
-  views: true,
-};
+export const ACCESS_LEVELS = ['public', 'guest', 'member', 'host'] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
+export const VISIBILITY_KEYS = [
+  'listed',
+  'title',
+  'preview',
+  'thumbnail',
+  'tags',
+  'category',
+  'date',
+  'views',
+] as const;
+export const POST_ACCESS_KEYS = [...VISIBILITY_KEYS, 'body'] as const;
+export type PostAccess = Record<(typeof POST_ACCESS_KEYS)[number], AccessLevel>;
+export type Visibility = Record<(typeof VISIBILITY_KEYS)[number], boolean>;
+type AccessSource = { postAccess: PostAccess };
 
-export type Visibility = typeof info;
-const fields = Object.keys(info) as (keyof Visibility)[];
-const hidden = Object.fromEntries(
-  fields.map((key) => [key, false]),
-) as Visibility;
-const presets = {
-  info,
-  masked: { ...info, title: false, preview: false },
-  hidden,
-};
+// TypeORM의 부분 조회에서는 임베디드 속성의 각 열을 명시해야 한다.
+export const postAccessSelect = Object.fromEntries(
+  POST_ACCESS_KEYS.map((key) => [key, true]),
+) as Record<keyof PostAccess, true>;
 
-export type PostVisibility = Visibility & {
-  preset: keyof typeof presets | 'custom';
-};
-type VisibilitySource = {
-  readPermission: RolesEnum | null;
-  postVisibility: PostVisibility;
-};
-
-export function isPostVisibility(value: unknown): value is PostVisibility {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const item = value as PostVisibility;
-  const preset = item.preset;
-  if (!['info', 'masked', 'hidden', 'custom'].includes(preset)) return false;
+export function isPostAccess(value: unknown): value is PostAccess {
   return (
-    Object.keys(item).length === fields.length + 1 &&
-    fields.every(
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === POST_ACCESS_KEYS.length &&
+    POST_ACCESS_KEYS.every(
       (key) =>
-        typeof item[key] === 'boolean' &&
-        (preset === 'custom' || item[key] === presets[preset][key]),
+        Object.prototype.hasOwnProperty.call(value, key) &&
+        ACCESS_LEVELS.includes(value[key]),
     )
   );
 }
 
-/** 신규 발행 또는 권한 변경 시에만 새 기본값을 적용한다. */
-export function normalizePostVisibility(
-  permission: RolesEnum | null,
-  input?: PostVisibility,
-  existing?: VisibilitySource,
-): PostVisibility {
-  if (input !== undefined && !isPostVisibility(input)) {
-    throw new BadRequestException('글 노출 설정을 확인하세요.');
-  }
-  if (permission === null) return { preset: 'info', ...info };
-  if (input)
-    return input.listed ? { ...input } : { preset: input.preset, ...hidden };
-  if (existing && existing.readPermission === permission) {
-    return isPostVisibility(existing.postVisibility)
-      ? { ...existing.postVisibility }
-      : { preset: 'hidden', ...hidden };
-  }
-  const preset =
-    permission === RolesEnum.GUEST
-      ? 'info'
-      : permission === RolesEnum.MEMBER
-        ? 'masked'
-        : 'hidden';
-  return { preset, ...presets[preset] };
+export function samePostAccess(left: PostAccess, right: PostAccess): boolean {
+  return POST_ACCESS_KEYS.every((key) => left[key] === right[key]);
+}
+
+export function defaultPostAccess(permission: RolesEnum | null): PostAccess {
+  const body = permission ?? 'public';
+  const listed = body === RolesEnum.HOST ? 'host' : 'public';
+  const title = body === RolesEnum.MEMBER ? 'member' : listed;
+  return {
+    listed,
+    body,
+    title,
+    preview: title,
+    thumbnail: listed,
+    tags: listed,
+    category: listed,
+    date: listed,
+    views: listed,
+  };
+}
+
+export function allowedLevels(
+  role: RolesEnum | null = null,
+): readonly AccessLevel[] {
+  const rank = ACCESS_LEVELS.indexOf(role ?? 'public');
+  return ACCESS_LEVELS.slice(0, Math.max(rank, 0) + 1);
+}
+
+// 편집기에는 선택값을 보존하고 독자에게는 글 접근 하한을 반영한 등급을 준다.
+export function bodyLevel({ postAccess }: AccessSource): AccessLevel {
+  if (!isPostAccess(postAccess)) return 'host';
+  return ACCESS_LEVELS.indexOf(postAccess.body) >
+    ACCESS_LEVELS.indexOf(postAccess.listed)
+    ? postAccess.body
+    : postAccess.listed;
 }
 
 export function effectiveVisibility(
-  post: VisibilitySource,
+  { postAccess }: AccessSource,
   viewerRole: RolesEnum | null = null,
 ): Visibility {
-  if (canReadPost(post.readPermission, viewerRole)) return { ...info };
-  const settings = post.postVisibility;
-  if (!isPostVisibility(settings) || !settings.listed) return { ...hidden };
+  const allowed = allowedLevels(viewerRole);
+  const listed =
+    isPostAccess(postAccess) && allowed.includes(postAccess.listed);
   return Object.fromEntries(
-    fields.map((field) => [field, settings[field]]),
+    VISIBILITY_KEYS.map((key) => [
+      key,
+      listed && allowed.includes(postAccess[key]),
+    ]),
   ) as Visibility;
 }
 
-/** 페이지네이션·집계·추천 점수에서 공통으로 쓰는 SQL. 외부 입력을 SQL에 넣지 않는다. */
+/** 편집 원본·이력은 본문과 모든 항목을 볼 수 있는 등급에서만 열 수 있다. */
+export function canReadFullPost(
+  { postAccess }: AccessSource,
+  role: RolesEnum | null,
+): boolean {
+  const allowed = allowedLevels(role);
+  return (
+    isPostAccess(postAccess) &&
+    POST_ACCESS_KEYS.every((key) => allowed.includes(postAccess[key]))
+  );
+}
+
+/** 목록·필터·집계·추천에서 글 접근과 각 항목 등급을 함께 검사한다. */
 export function visiblePostWhere(
   alias: string,
   viewerRole: RolesEnum | null = null,
-  field?: 'tags' | 'category',
+  field: keyof PostAccess = 'listed',
 ): string {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias))
-    throw new Error('Invalid SQL alias');
-  const permission = `"${alias}"."readPermission"`;
-  const roles = Object.values(RolesEnum).filter((r) =>
-    canReadPost(r, viewerRole),
-  );
-  const allowed = [`${permission} IS NULL`];
-  if (roles.length) {
-    allowed.push(`${permission} IN ('${roles.join("', '")}')`);
-  }
-  const filter =
-    field === 'tags'
-      ? '{"listed":true,"tags":true}'
-      : field === 'category'
-        ? '{"listed":true,"category":true}'
-        : '{"listed":true}';
-  allowed.push(`"${alias}"."postVisibility" @> '${filter}'::jsonb`);
-  return `(${allowed.join(' OR ')})`;
+  if (
+    !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(alias) ||
+    !POST_ACCESS_KEYS.includes(field)
+  )
+    throw new Error('Invalid visibility filter');
+  const allowed = allowedLevels(viewerRole)
+    .map((level) => `'${level}'`)
+    .join(', ');
+  const visible = (key: keyof PostAccess) =>
+    `"${alias}"."${key}Level" IN (${allowed})`;
+  return field === 'listed'
+    ? visible('listed')
+    : `(${visible('listed')} AND ${visible(field)})`;
 }

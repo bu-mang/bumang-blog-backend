@@ -13,7 +13,7 @@ import { AddPostSeries1797800000000 } from '../migrations/1797800000000-AddPostS
 import { PostEntity } from './entities/post.entity';
 import { checkOrder, saveWithSeries } from './post-series';
 import { UpdatePostDto } from './dto/update-post.dto';
-import { normalizePostVisibility } from './util/postVisibility';
+import { defaultPostAccess, POST_ACCESS_KEYS } from './util/postVisibility';
 import { PostVisibility1798600000000 } from '../migrations/1798600000000-PostVisibility';
 
 const host = RolesEnum.HOST;
@@ -78,7 +78,12 @@ pgTest(
     }).initialize();
     const repo = db.getRepository(PostEntity);
     const runner = db.createQueryRunner();
-    const post = (title: string) => repo.create({ title, content: 'sample' });
+    const post = (title: string) =>
+      repo.create({
+        title,
+        content: 'sample',
+        postAccess: defaultPostAccess(null),
+      });
     const rows = async () =>
       (
         await repo.find({ relations: ['series'], order: { episode: 'ASC' } })
@@ -88,6 +93,15 @@ pgTest(
     await runner.createSchema(schema);
     try {
       await db.synchronize();
+      // 시리즈 도입 전 SQL만 시험하는 동안에는 새 컬럼을 직접 지정하지 않아도 되게 한다.
+      const levelDefaults = (expr: string) =>
+        runner.query(
+          'ALTER TABLE post_entity ' +
+            POST_ACCESS_KEYS.map(
+              (key) => 'ALTER COLUMN "' + key + 'Level" ' + expr,
+            ).join(', '),
+        );
+      await levelDefaults("SET DEFAULT 'public'");
       const migration = new AddPostSeries1797800000000();
       const extract = new ExtractSeries1797800100000();
       await extract.down(runner);
@@ -105,15 +119,40 @@ pgTest(
       await extract.up(runner);
       // 기존 글은 새 등급별 기본값을 적용하지 않고, 전환 이전의 마스킹을 유지한다.
       const visibility = new PostVisibility1798600000000();
-      await visibility.down(runner);
+      await runner.query(
+        'ALTER TABLE post_entity ADD COLUMN "readPermission" varchar',
+      );
       await runner.query(`INSERT INTO post_entity (title, content, "readPermission") VALUES
         ('legacy','x','guest'), ('legacy','x','member'), ('legacy','x','host')`);
       await visibility.up(runner);
-      const migrated = await repo.find({ order: { id: 'ASC' } });
+      const migrated = await runner.query(
+        'SELECT "postVisibility" FROM post_entity ORDER BY id ASC',
+      );
+      const info = {
+        preset: 'info',
+        listed: true,
+        thumbnail: true,
+        title: true,
+        preview: true,
+        tags: true,
+        category: true,
+        date: true,
+        views: true,
+      };
       expect(migrated.map((p) => p.postVisibility)).toEqual([
-        normalizePostVisibility(null),
-        ...Array(3).fill(normalizePostVisibility(RolesEnum.MEMBER)),
+        info,
+        ...Array(3).fill({
+          ...info,
+          preset: 'masked',
+          title: false,
+          preview: false,
+        }),
       ]);
+      await visibility.down(runner);
+      await runner.query(
+        'ALTER TABLE post_entity DROP COLUMN "readPermission"',
+      );
+      await levelDefaults('DROP DEFAULT');
       await repo.delete({ title: 'legacy' });
       const a = post('A'),
         b = post('B');
@@ -188,8 +227,7 @@ pgTest(
       ]);
       // 1화가 숨겨져도 2화가 첫 페이지에 나오며, 원본 회차 번호는 그대로다.
       await repo.update(a.id, {
-        readPermission: host,
-        postVisibility: normalizePostVisibility(host),
+        postAccess: defaultPostAccess(host),
       });
       expect(await service.findPosts(1, 1, {})).toMatchObject({
         totalCount: 1,
@@ -211,11 +249,10 @@ pgTest(
       });
       expect(await service.addView(a.id, host)).toEqual({ id: a.id, view: 1 });
       await repo.update(a.id, {
-        postVisibility: {
-          ...normalizePostVisibility(RolesEnum.MEMBER),
-          preset: 'custom',
-          category: false,
-          views: false,
+        postAccess: {
+          ...defaultPostAccess(RolesEnum.MEMBER),
+          category: 'host',
+          views: 'host',
         },
       });
       expect(await service.addView(a.id)).toEqual({ id: a.id, view: null });
@@ -227,8 +264,7 @@ pgTest(
         data: [{ id: b.id }],
       });
       await repo.update(a.id, {
-        readPermission: null,
-        postVisibility: normalizePostVisibility(null),
+        postAccess: defaultPostAccess(null),
       });
       await write(a, 't', [a.id]);
       expect(b.id).toBeDefined();

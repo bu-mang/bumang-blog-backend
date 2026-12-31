@@ -6,7 +6,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Repository } from 'typeorm';
-import { isDeepStrictEqual } from 'node:util';
+import { samePostAccess } from './util/postVisibility';
+import { loadCurrentAudience } from './revision-audience';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { PostRevisionEntity } from './entities/post-revision.entity';
@@ -54,7 +55,7 @@ export async function saveWithSeries(
   input: UpdatePostDto,
   role: RolesEnum,
   deleting = false,
-  originalAccess?: Pick<PostEntity, 'readPermission' | 'postVisibility'>,
+  originalAccess?: Pick<PostEntity, 'postAccess'>,
   editorId?: number,
 ) {
   const { seriesSlug, seriesOrder, seriesBaseOrder, seriesTitle } = input;
@@ -97,11 +98,7 @@ export async function saveWithSeries(
       // 수정 권한 검사 이후 비공개로 전환된 글을 이전 설정으로 덮어쓰지 않는다.
       if (
         originalAccess &&
-        (originalAccess.readPermission !== current.readPermission ||
-          !isDeepStrictEqual(
-            originalAccess.postVisibility,
-            current.postVisibility,
-          ))
+        !samePostAccess(originalAccess.postAccess, current.postAccess)
       ) {
         throw new ConflictException(
           '글의 공개 범위가 변경되었습니다. 글을 다시 불러오세요.',
@@ -111,6 +108,8 @@ export async function saveWithSeries(
         throw new ConflictException(
           '시리즈가 변경되었습니다. 글을 다시 불러오세요.',
         );
+      if (!deleting)
+        current.blockAudienceMap = await loadCurrentAudience(manager, current);
       post.series = undefined;
       post.seriesId = current.seriesId;
       post.episode = current.episode;

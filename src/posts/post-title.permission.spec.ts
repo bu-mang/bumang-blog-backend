@@ -15,7 +15,7 @@ import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 import { PostEntity } from './entities/post.entity';
 import { PostsController } from './posts.controller';
 import { PostsService } from './posts.service';
-import { normalizePostVisibility } from './util/postVisibility';
+import { defaultPostAccess } from './util/postVisibility';
 
 describe('독자 등급별 글 제목과 미리보기', () => {
   let app: INestApplication;
@@ -25,8 +25,12 @@ describe('독자 등급별 글 제목과 미리보기', () => {
   const lockedPreview = '열람 권한이 필요한 글입니다';
   const posts = levels.map((readPermission, id) => ({
     id,
-    readPermission,
-    postVisibility: normalizePostVisibility(MEMBER),
+    postAccess: {
+      ...defaultPostAccess(null),
+      body: readPermission ?? 'public',
+      title: readPermission ?? 'public',
+      preview: readPermission ?? 'public',
+    },
     title: '제목-' + id,
     previewText: '미리보기-' + id,
     content: '원본 본문',
@@ -45,6 +49,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
     const builder = {
       getManyAndCount: async () => [posts, posts.length],
       getMany: async () => posts,
+      getOne: async () => posts[3],
       getRawMany: async () => [{ id: 3, score: '5' }],
     };
     for (const key of [
@@ -70,7 +75,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
           ? {
               ...posts[3],
               id: 99,
-              postVisibility: normalizePostVisibility(HOST),
+              postAccess: defaultPostAccess(HOST),
             }
           : posts[3],
       find: async () => [posts[3]],
@@ -130,8 +135,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
     const post = Object.assign(new PostEntity(), {
       title: '잠긴 글',
       previewText: '잠긴 글의 원본 요약',
-      readPermission: MEMBER,
-      postVisibility: normalizePostVisibility(MEMBER),
+      postAccess: defaultPostAccess(MEMBER),
     });
     expect(PostListItemResponseDto.fromEntity(post, GUEST).previewText).toBe(
       lockedPreview,
@@ -163,6 +167,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
             id: index,
             title,
             readPermisson: permission,
+            bodyLevel: permission ?? 'public',
             previewText: visible ? '미리보기-' + index : lockedPreview,
           });
           if (!visible) {
@@ -181,7 +186,7 @@ describe('독자 등급별 글 제목과 미리보기', () => {
       const server = request(app.getHttpServer());
       const title = viewer === HOST ? '제목-3' : '잠긴 글';
       const previewText = viewer === HOST ? '미리보기-3' : lockedPreview;
-      const ref = { id: 3, title, readPermission: HOST };
+      const ref = { id: 3, title, bodyLevel: HOST, readPermission: HOST };
       const related = await server.get('/posts/1/related').expect(200);
       expect(related.body).toEqual([
         expect.objectContaining({ title, previewText, score: 5 }),

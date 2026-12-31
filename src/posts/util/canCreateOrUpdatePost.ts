@@ -1,30 +1,11 @@
 import { RolesEnum } from 'src/users/const/roles.const';
+import type { PostEntity } from '../entities/post.entity';
+import { canReadFullPost } from './postVisibility';
 
+// 소유권은 IsOwnerGuard에서 확인한다. 작성자라도 편집 원본 전체를 볼 수 있어야 한다.
 export function canCreateOrUpdatePost(
-  postReadPermission: RolesEnum | null,
+  post: Pick<PostEntity, 'postAccess'>,
   userRole?: RolesEnum,
 ): boolean {
-  // 로그인 안 했다면 생성이나 수정 불가
-  if (!userRole) {
-    return false;
-  }
-
-  // OWNER는 모든 글 수정/삭제 가능
-  if (userRole === RolesEnum.HOST) {
-    return true;
-  }
-
-  // 전체공개글이면 누구나 수정/삭제 가능
-  if (postReadPermission === null) {
-    return true;
-  }
-
-  const roleHierarchy = {
-    [RolesEnum.HOST]: 3,
-    [RolesEnum.MEMBER]: 2,
-    [RolesEnum.GUEST]: 1,
-  };
-
-  // 사용자의 티어가 포스트 권한의 티어보다 크거나 같아야 수정/삭제 가능
-  return roleHierarchy[userRole] >= roleHierarchy[postReadPermission];
+  return !!userRole && canReadFullPost(post, userRole);
 }

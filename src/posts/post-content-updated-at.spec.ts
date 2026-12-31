@@ -1,5 +1,6 @@
 import { DataSource } from 'typeorm';
 import { PostContentUpdatedAt1797900000000 } from '../migrations/1797900000000-PostContentUpdatedAt';
+import { defaultPostAccess } from './util/postVisibility';
 import { PostEntity } from './entities/post.entity';
 import { PostDetailResponseDto } from './dto/post-detail-response.dto';
 import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
@@ -7,7 +8,7 @@ import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 it('목록과 상세에서 편집 시각을 노출하고 기존 글의 미상 값은 보존한다', () => {
   for (const date of [null, new Date()]) {
     const post = Object.assign(new PostEntity(), {
-      readPermission: null,
+      postAccess: defaultPostAccess(null),
       tags: [],
       contentUpdatedAt: date,
     });

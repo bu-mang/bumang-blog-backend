@@ -22,7 +22,12 @@ import {
 } from 'class-validator';
 import { EDIT_SOURCES, EditSource } from '../entities/post-revision.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
-import { isPostVisibility, PostVisibility } from '../util/postVisibility';
+import {
+  defaultPostAccess,
+  isPostAccess,
+  PostAccess,
+} from '../util/postVisibility';
+import { isLegacyVisibility, LegacyVisibility } from '../util/postAccessInput';
 
 export class CreatePostDto {
   @ApiProperty({
@@ -174,37 +179,50 @@ export class CreatePostDto {
   @IsNumber({}, { each: true })
   tagIds: number[];
 
-  @ApiProperty({ enum: RolesEnum, required: false, nullable: true })
-  @IsOptional()
-  @IsEnum(RolesEnum)
-  readPermission: RolesEnum | null;
-
   @ApiProperty({
     type: Object,
     required: false,
     description:
-      '본문 열람 권한이 없는 독자에게 제공할 목록 항목. 전체 공개는 모든 항목을 표시합니다.',
-    example: {
-      preset: 'masked',
-      listed: true,
-      thumbnail: true,
-      title: false,
-      preview: false,
-      tags: true,
-      category: true,
-      date: true,
-      views: true,
+      '9개 항목의 최소 등급(public/guest/member/host). listed는 목록·직접 주소와 나머지 8개 항목 모두에 적용합니다.',
+    example: { ...defaultPostAccess(null), body: 'member', preview: 'guest' },
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @ValidateBy({
+    name: 'postAccess',
+    validator: {
+      validate: (value, args) => {
+        const dto = args.object as CreatePostDto;
+        return (
+          isPostAccess(value) &&
+          dto.readPermission === undefined &&
+          dto.postVisibility === undefined
+        );
+      },
+      defaultMessage: () => '권한 9개를 postAccess 한 곳에만 지정하세요.',
     },
   })
+  postAccess?: PostAccess;
+
+  @ApiProperty({
+    enum: RolesEnum,
+    required: false,
+    nullable: true,
+    deprecated: true,
+  })
+  @IsOptional()
+  @IsEnum(RolesEnum)
+  readPermission?: RolesEnum | null;
+
+  @ApiProperty({ type: Object, required: false, deprecated: true })
   @ValidateIf((_, value) => value !== undefined)
   @ValidateBy({
     name: 'postVisibility',
     validator: {
-      validate: isPostVisibility,
+      validate: isLegacyVisibility,
       defaultMessage: () => '글 노출 설정을 확인하세요.',
     },
   })
-  postVisibility?: PostVisibility;
+  postVisibility?: LegacyVisibility;
 
   @ApiProperty({
     required: false,

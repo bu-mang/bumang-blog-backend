@@ -1,9 +1,9 @@
 import { SeriesEntity } from './series.entity';
-import type { PostVisibility } from '../util/postVisibility';
+import type { PostAccess } from '../util/postVisibility';
+import { PostAccessColumns } from './post-access.columns';
 import { CategoryEntity } from 'src/categories/entities/category.entity';
 import { CommentEntity } from 'src/comments/entities/comment.entity';
 import { TagsEntity } from 'src/tags/entities/tag.entity';
-import { RolesEnum } from 'src/users/const/roles.const';
 import { UserEntity } from 'src/users/entities/user.entity';
 import {
   Check,
@@ -104,33 +104,11 @@ export class PostEntity {
   })
   type: PostTypeEnum;
 
-  @Column({
-    type: 'enum',
-    enum: RolesEnum,
-    nullable: true,
-  })
-  readPermission: RolesEnum | null;
+  @Column(() => PostAccessColumns, { prefix: false })
+  postAccess: PostAccess;
 
-  @Column({
-    type: 'jsonb',
-    default: {
-      preset: 'hidden',
-      listed: false,
-      thumbnail: false,
-      title: false,
-      preview: false,
-      tags: false,
-      category: false,
-      date: false,
-      views: false,
-    },
-  })
-  postVisibility: PostVisibility;
-
-  // BlockNote block.id → audience group id 배열.
-  // 키가 없거나 빈 배열이면 그룹 필터 없음(공개).
-  @Column({ type: 'jsonb', default: () => "'{}'::jsonb" })
-  blockAudienceMap: Record<string, number[]>;
+  // 블록별 대상은 판본의 관계 테이블에서 불러온다. 미지정과 전체 해제를 구별한다.
+  blockAudienceMap?: Record<string, number[]>;
 
   @ManyToOne(() => CategoryEntity, (category) => category.posts, {
     onDelete: 'SET NULL', // ✅ 이쪽에 넣어야 DB에서 제대로 동작

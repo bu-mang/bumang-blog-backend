@@ -83,7 +83,7 @@ function maskInlineRuns(node: unknown, viewer: Set<number>): unknown {
   if (obj['type'] === 'text') {
     const required = parseMaskGroups(readMaskedStyle(obj));
     if (required === null) return node;
-    if (!required.length || intersects(viewer, required)) {
+    if (intersects(viewer, required)) {
       const styles = { ...(obj['styles'] as Record<string, unknown>) };
       delete styles.masked;
       return { ...obj, styles };
@@ -186,10 +186,20 @@ function processBlock(
   return { masked: maskBlockContent(block) };
 }
 
-/**
- * BlockNote 콘텐츠 JSON 문자열을 viewer 그룹 기준으로 마스킹한다.
- * 파싱 실패 시 원본을 그대로 둔다(레거시 콘텐츠 보호).
- */
+// 손상된 JSON에도 이스케이프한 키가 남아 있을 수 있다.
+function hasMaskMarker(content: string): boolean {
+  return (
+    content.includes('masked') ||
+    (content.includes('\\u') &&
+      content
+        .replace(/\\u([a-f0-9]{4})/gi, (_, hex) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        )
+        .includes('masked'))
+  );
+}
+
+/** BlockNote 콘텐츠 JSON 문자열을 독자의 그룹 기준으로 마스킹한다. */
 export function maskContent(
   contentJson: string,
   viewerGroupIds: Set<number>,
@@ -198,19 +208,26 @@ export function maskContent(
   maskedJson: string;
   maskedBlockIds: string[];
 } {
-  if (!contentJson) {
-    return { maskedJson: contentJson, maskedBlockIds: [] };
-  }
+  // 구형 일반 텍스트 원고는 유지하되 제한을 복원할 수 없는 내용은 내려보내지 않는다.
+  const unparsed = () => ({
+    maskedJson:
+      Object.values(blockAudienceMap).some((ids) => ids.length) ||
+      (contentJson && hasMaskMarker(contentJson))
+        ? '[]'
+        : contentJson,
+    maskedBlockIds: [],
+  });
+  if (!contentJson) return unparsed();
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(contentJson);
   } catch {
-    return { maskedJson: contentJson, maskedBlockIds: [] };
+    return unparsed();
   }
 
   if (!Array.isArray(parsed)) {
-    return { maskedJson: contentJson, maskedBlockIds: [] };
+    return unparsed();
   }
 
   const blocks = parsed as Block[];
@@ -274,4 +291,29 @@ export function extractInlineAudience(
   };
   (parsed as Block[]).forEach(walk);
   return out;
+}
+
+/** 문장 제한에는 FK를 걸 수 없으므로 그룹 삭제 직전 과거 이력도 검사한다. */
+export function referencesInlineGroup(
+  content: string,
+  groupId: number,
+): boolean {
+  // 키가 유니코드 이스케이프로 저장된 이전 JSON도 같은 규칙으로 읽는다.
+  if (!hasMaskMarker(content)) return false;
+  try {
+    const contains = (node: unknown): boolean => {
+      if (!node || typeof node !== 'object') return false;
+      if (
+        parseMaskGroups(
+          readMaskedStyle(node as Record<string, unknown>),
+        )?.includes(groupId)
+      )
+        return true;
+      return Object.values(node).some(contains);
+    };
+    return contains(JSON.parse(content));
+  } catch {
+    // 제한 정보가 있는 손상된 원고는 확인 전까지 그룹 삭제를 막는다.
+    return true;
+  }
 }

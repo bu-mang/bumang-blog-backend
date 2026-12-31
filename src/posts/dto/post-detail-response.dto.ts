@@ -1,10 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
+import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
 import {
-  normalizePostVisibility,
-  PostVisibility,
+  effectiveVisibility,
+  Visibility,
+  PostAccess,
+  ACCESS_LEVELS,
+  AccessLevel,
+  bodyLevel,
 } from '../util/postVisibility';
+import { LOCKED_POST_TITLE, visiblePreview } from '../util/postReference';
 
 export class CategorySimplifiedResponse {
   @ApiProperty()
@@ -81,27 +87,42 @@ export class PostDetailResponseDto {
   @ApiProperty()
   previewText: string;
 
-  @ApiProperty()
-  createdAt: Date;
+  @ApiProperty({ type: Date, nullable: true })
+  createdAt: Date | null;
 
   @ApiProperty({ type: Date, nullable: true })
   contentUpdatedAt: Date | null;
 
-  @ApiProperty()
-  updatedAt: Date;
+  @ApiProperty({ type: Date, nullable: true })
+  updatedAt: Date | null;
 
   @ApiProperty()
   authorNickname: string;
 
-  @ApiProperty({ enum: RolesEnum, nullable: true })
+  @ApiProperty({ enum: RolesEnum, nullable: true, deprecated: true })
   readPermission: RolesEnum | null;
+
+  @ApiProperty({
+    enum: [...ACCESS_LEVELS],
+    description: '글 접근 등급을 반영한 본문 읽기 권한',
+  })
+  bodyLevel: AccessLevel;
+
+  @ApiProperty({ type: Object, description: '현재 독자에게 공개하는 항목' })
+  visibility: Visibility;
+
+  @ApiProperty({
+    type: Object,
+    description: '검색 및 공유 정보에 사용할 익명 공개 항목',
+  })
+  publicVisibility: Visibility;
 
   @ApiProperty({
     type: Object,
     required: false,
     description: '작성자와 주인에게만 제공하는 편집용 노출 설정',
   })
-  postVisibility?: PostVisibility;
+  postAccess?: PostAccess;
 
   @ApiProperty({
     description:
@@ -124,8 +145,8 @@ export class PostDetailResponseDto {
   })
   maskedBlockIds: string[];
 
-  @ApiProperty()
-  views: number;
+  @ApiProperty({ type: Number, nullable: true })
+  views: number | null;
 
   @ApiProperty()
   likes: number;
@@ -137,25 +158,26 @@ export class PostDetailResponseDto {
     type: () => CategorySimplifiedResponse,
     nullable: true,
   })
-  category: CategorySimplifiedResponse;
+  category: CategorySimplifiedResponse | null;
 
   @ApiProperty({
     type: () => GroupSimplifiedResponse,
     nullable: true,
   })
-  group: GroupSimplifiedResponse;
+  group: GroupSimplifiedResponse | null;
 
   @ApiProperty({
     type: () => [TagSimplifiedResponse],
   })
   tags: TagSimplifiedResponse[];
 
-  @ApiProperty()
-  thumbnailUrl: string;
+  @ApiProperty({ type: String, nullable: true })
+  thumbnailUrl: string | null;
 
   static fromEntity(
     post: PostEntity,
     overrides?: {
+      viewerRole?: RolesEnum | null;
       content?: string;
       includeBlockAudienceMap?: boolean;
       maskedBlockIds?: string[];
@@ -163,66 +185,68 @@ export class PostDetailResponseDto {
     },
   ): PostDetailResponseDto {
     const dto = new PostDetailResponseDto();
+    const visible = effectiveVisibility(post, overrides?.viewerRole);
+    dto.visibility = visible;
+    dto.publicVisibility = effectiveVisibility(post);
     dto.id = post.id;
     dto.currentEdition = post.currentEdition;
-    dto.title = post.title;
+    dto.title = visible.title ? post.title : LOCKED_POST_TITLE;
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
     dto.episode = post.episode ?? null;
     dto.content = overrides?.content ?? post.content;
-    dto.previewText = post.previewText;
+    dto.previewText = visiblePreview(post, visible);
 
-    dto.createdAt = post.createdAt;
-    dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
-    dto.updatedAt = post.updatedAt;
+    dto.createdAt = visible.date ? post.createdAt : null;
+    dto.contentUpdatedAt = visible.date
+      ? (post.contentUpdatedAt ?? null)
+      : null;
+    dto.updatedAt = visible.date ? post.updatedAt : null;
 
     dto.authorNickname = post.author?.nickname ?? 'unknown';
-    dto.readPermission = post.readPermission;
+    dto.bodyLevel = bodyLevel(post);
+    dto.readPermission = legacyReadPermission(dto.bodyLevel);
     if (overrides?.includeBlockAudienceMap) {
       dto.currentRevision = post.currentRevision;
       dto.editVersion = post.editVersion;
       dto.blockAudienceMap = post.blockAudienceMap ?? {};
-      dto.postVisibility = normalizePostVisibility(
-        post.readPermission,
-        undefined,
-        post,
-      );
+      dto.postAccess = { ...post.postAccess };
     }
     if (overrides?.blockAudienceLabels) {
       dto.blockAudienceLabels = overrides.blockAudienceLabels;
     }
     dto.maskedBlockIds = overrides?.maskedBlockIds ?? [];
-    dto.thumbnailUrl = post.thumbnailUrl;
+    dto.thumbnailUrl = visible.thumbnail ? post.thumbnailUrl : null;
 
-    dto.views = post.view;
+    dto.views = visible.views ? post.view : null;
     dto.likes = post.likes;
 
-    dto.category = post.category
-      ? {
-          id: post.category.id,
-          label: post.category.label,
-          slug: post.category.slug,
-        }
-      : null;
+    dto.category =
+      visible.category && post.category
+        ? {
+            id: post.category.id,
+            label: post.category.label,
+            slug: post.category.slug,
+          }
+        : null;
 
     // category 자체가 없으면 group도 없다. 실제로 카테고리 없는 글은 만들 수 없지만,
     // 윗줄과 달리 여기만 옵셔널 체이닝이 빠져 있어 그런 데이터가 생기면 상세 조회가 500이 났다.
-    dto.group = post.category?.group
-      ? {
-          id: post.category.group.id,
-          label: post.category.group.label,
-          slug: post.category.group.slug,
-        }
-      : null;
+    dto.group =
+      visible.category && post.category?.group
+        ? {
+            id: post.category.group.id,
+            label: post.category.group.label,
+            slug: post.category.group.slug,
+          }
+        : null;
 
-    dto.tags = [
-      ...post.tags.map((tag) => ({
-        id: tag.id,
-        label: tag.title,
-        slug: tag.slug,
-      })),
-    ];
+    dto.tags = (visible.tags ? (post.tags ?? []) : []).map((tag) => ({
+      id: tag.id,
+      label: tag.title,
+      slug: tag.slug,
+    }));
 
     return dto;
   }

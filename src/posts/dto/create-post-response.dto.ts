@@ -1,9 +1,15 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
+import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { postReference } from '../util/postReference';
 import { NotFoundException } from '@nestjs/common';
-import { effectiveVisibility } from '../util/postVisibility';
+import {
+  ACCESS_LEVELS,
+  AccessLevel,
+  bodyLevel,
+  effectiveVisibility,
+} from '../util/postVisibility';
 
 export class CreatePostResponseDto {
   @ApiProperty({ description: '현재 발행된 판 번호', example: 1 })
@@ -48,8 +54,15 @@ export class CreatePostResponseDto {
     example: 'guest',
     enum: RolesEnum,
     nullable: true,
+    deprecated: true,
   })
   readPermission: RolesEnum | null;
+
+  @ApiProperty({
+    enum: [...ACCESS_LEVELS],
+    description: '글 접근 등급을 반영한 본문 읽기 권한',
+  })
+  bodyLevel: AccessLevel;
 
   static fromEntity(
     post: PostEntity,
@@ -71,7 +84,8 @@ export class CreatePostResponseDto {
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
     dto.episode = post.episode ?? null;
-    dto.readPermission = post.readPermission;
+    dto.bodyLevel = bodyLevel(post);
+    dto.readPermission = legacyReadPermission(dto.bodyLevel);
 
     return dto;
   }

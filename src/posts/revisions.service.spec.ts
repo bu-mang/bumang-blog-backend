@@ -9,10 +9,12 @@ import { UserEntity } from 'src/users/entities/user.entity';
 import { PostEntity } from './entities/post.entity';
 import { PostRevisionEntity } from './entities/post-revision.entity';
 import { openManuscript, RevisionsService } from './revisions.service';
-import { normalizePostVisibility } from './util/postVisibility';
+import { insertRevisionAudience } from './revision-audience';
+import { UserGroupEntity } from 'src/user-groups/entities/user-group.entity';
+import { defaultPostAccess, POST_ACCESS_KEYS } from './util/postVisibility';
 
 const open = {
-  readPermission: null,
+  postAccess: defaultPostAccess(null),
   blockAudienceMap: {},
   content: JSON.stringify([
     {
@@ -25,9 +27,14 @@ const open = {
 
 it('공개 판본에 그룹·인라인·표 마스크가 있거나 문서 형식을 모르면 공개하지 않는다', () => {
   expect(openManuscript(open)).toBe(true);
-  expect(openManuscript({ ...open, readPermission: RolesEnum.GUEST })).toBe(
-    false,
-  );
+  for (const key of POST_ACCESS_KEYS)
+    expect(
+      openManuscript({
+        ...open,
+        postAccess: { ...open.postAccess, [key]: 'guest' },
+      }),
+    ).toBe(false);
+  expect(openManuscript({ ...open, blockAudienceMap: undefined })).toBe(false);
   expect(openManuscript({ ...open, blockAudienceMap: { p: [1] } })).toBe(false);
   const cell = { content: [{ type: 'text', styles: { masked: '3' } }] };
   for (const content of [
@@ -79,7 +86,6 @@ pgTest(
         currentEdition: 2,
         currentRevision: 3,
         editVersion: 3,
-        postVisibility: normalizePostVisibility(null),
       });
       const id = post.id;
       const revision = async (n: number) =>
@@ -89,13 +95,12 @@ pgTest(
           revisionNo: n,
           editionNo: n === 3 ? 2 : 1,
           title: '원고' + n,
-          postVisibility: post.postVisibility,
           agents: ['editor'],
           changeNote: '비공개 편집 메모',
         });
       const a = await revision(1),
         b = await revision(2);
-      await revision(3);
+      const latest = await revision(3);
       const service = new RevisionsService({
         transaction: (mode, work) => (work ?? mode)(m),
       } as unknown as DataSource);
@@ -152,20 +157,33 @@ pgTest(
         expectedPublicId: b.id,
       });
       await expect(service.edition(id, 1)).rejects.toThrow(NotFoundException);
-      await m.update(PostRevisionEntity, a.id, {
-        blockAudienceMap: { p: [42] },
+      const group = await m.save(UserGroupEntity, {
+        name: '이력 그룹',
+        slug: 'editions',
       });
+      const blockAudienceMap = { p: [group.id] };
+      await insertRevisionAudience(m, a.id, blockAudienceMap);
+      expect(await service.revision(id, 1, user)).toMatchObject({
+        blockAudienceMap,
+        postAccess: open.postAccess,
+      });
+      expect((await service.revision(id, 2, user)).blockAudienceMap).toEqual(
+        {},
+      );
       await expect(service.visibility(id, 1, user, opts)).rejects.toThrow(
         BadRequestException,
       );
       await service.visibility(id, 2, user, opts);
-      await m.update(PostEntity, id, { readPermission: RolesEnum.HOST });
+      await m.update(PostEntity, id, {
+        postAccess: defaultPostAccess(RolesEnum.HOST),
+      });
       await expect(service.editions(id)).rejects.toThrow(NotFoundException);
       await expect(service.edition(id, 1)).rejects.toThrow(NotFoundException);
-      await m.update(PostEntity, id, {
-        readPermission: null,
-        blockAudienceMap: { p: [42] },
-      });
+      await m.update(PostEntity, id, { postAccess: open.postAccess });
+      await insertRevisionAudience(m, latest.id, blockAudienceMap);
+      await expect(service.edition(id, 1)).rejects.toThrow(NotFoundException);
+      // 잘못된 이력 번호를 제한 없는 글로 간주하지 않는다.
+      await m.delete(PostRevisionEntity, latest.id);
       await expect(service.edition(id, 1)).rejects.toThrow(NotFoundException);
       await m.softDelete(PostEntity, id);
       await expect(service.history(id, user)).rejects.toThrow(

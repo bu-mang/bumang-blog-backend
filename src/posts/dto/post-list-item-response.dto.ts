@@ -1,9 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
+import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { PostTypeEnum } from '../const/type.const';
-import { effectiveVisibility, Visibility } from '../util/postVisibility';
-import { LOCKED_POST_TITLE } from '../util/postReference';
+import {
+  ACCESS_LEVELS,
+  AccessLevel,
+  bodyLevel,
+  effectiveVisibility,
+  Visibility,
+} from '../util/postVisibility';
+import { LOCKED_POST_TITLE, visiblePreview } from '../util/postReference';
 
 export class PostListItemResponseDto {
   @ApiProperty({ example: 0 })
@@ -93,8 +100,15 @@ export class PostListItemResponseDto {
     example: 'guest',
     enum: RolesEnum,
     nullable: true,
+    deprecated: true,
   })
-  readPermisson: RolesEnum;
+  readPermisson: RolesEnum | null;
+
+  @ApiProperty({
+    enum: [...ACCESS_LEVELS],
+    description: '글 접근 등급을 반영한 본문 읽기 권한',
+  })
+  bodyLevel: AccessLevel;
 
   @ApiProperty({ required: false, example: '0' })
   score?: number;
@@ -127,16 +141,7 @@ export class PostListItemResponseDto {
     dto.visibility = visible;
     dto.id = post.id;
     dto.title = visible.title ? post.title : LOCKED_POST_TITLE;
-    dto.previewText = visible.preview
-      ? post.previewText
-      : '열람 권한이 필요한 글입니다';
-    // 제목을 감춘 글은 공개한 미리보기 안에서도 제목을 가린다.
-    if (visible.preview && !visible.title && post.title && dto.previewText) {
-      dto.previewText = dto.previewText.replaceAll(
-        post.title,
-        LOCKED_POST_TITLE,
-      );
-    }
+    dto.previewText = visiblePreview(post, visible);
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
@@ -160,7 +165,8 @@ export class PostListItemResponseDto {
       })) ?? [];
     dto.author = post.author?.nickname ?? 'unknown';
     dto.authorRole = post.author?.role ?? null;
-    dto.readPermisson = post.readPermission;
+    dto.bodyLevel = bodyLevel(post);
+    dto.readPermisson = legacyReadPermission(dto.bodyLevel);
     dto.thumbnailUrl = visible.thumbnail ? post.thumbnailUrl : null;
     dto.type = visible.category ? post.type : null;
     dto.view = visible.views ? (post.view ?? 0) : null;

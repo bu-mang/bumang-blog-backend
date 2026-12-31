@@ -5,6 +5,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { DataSource, EntityManager } from 'typeorm';
 import { PostEntity } from '../posts/entities/post.entity';
 import { PostRevisionEntity } from '../posts/entities/post-revision.entity';
+import {
+  loadCurrentAudience,
+  loadRevisionAudiences,
+} from '../posts/revision-audience';
+import {
+  resolvePostAccess,
+  type LegacyVisibility,
+} from '../posts/util/postAccessInput';
+import { samePostAccess } from '../posts/util/postVisibility';
 import { openManuscript } from '../posts/revisions.service';
 
 // 교체 직전에 작성자 권한으로 보관한 공개 원고와 교체 직후 응답만 받는다.
@@ -16,8 +25,7 @@ type Copy = Pick<
   | 'content'
   | 'previewText'
   | 'thumbnailUrl'
-  | 'readPermission'
-  | 'postVisibility'
+  | 'postAccess'
   | 'blockAudienceMap'
 > & {
   category: { id: number };
@@ -36,13 +44,34 @@ export function loadPair(directory: string, postId: number) {
     const hash = createHash('sha256').update(bytes).digest('hex');
     if (!checksums.includes(hash + '  ' + file))
       throw Error('사본 체크섬 불일치');
-    const item: Copy = JSON.parse(bytes.toString('utf8'));
+    const backup: Copy & {
+      readPermission?: string | null;
+      postVisibility?: LegacyVisibility;
+    } = JSON.parse(bytes.toString('utf8'));
+    // 이전 응답의 본문 권한과 목록 노출 설정이 모두 있어야 공개 여부를 확인할 수 있다.
+    const { postAccess, readPermission, postVisibility } = backup;
+    if (
+      readPermission != null ||
+      (postAccess === undefined &&
+        (readPermission !== null ||
+          !postVisibility ||
+          ![true, 'public'].includes(postVisibility.listed))) ||
+      (postAccess !== undefined && postVisibility !== undefined)
+    )
+      throw Error('사본 접근 설정 불일치');
+    const item: Copy = {
+      ...backup,
+      postAccess: resolvePostAccess(
+        postAccess === undefined
+          ? { readPermission: null, postVisibility }
+          : { postAccess },
+      ),
+    };
     if (
       item.id !== postId ||
       !item.title ||
       !openManuscript(item) ||
       item.maskedBlockIds?.length !== 0 ||
-      !item.postVisibility?.listed ||
       !Number.isInteger(item.category?.id) ||
       !Array.isArray(item.tags) ||
       item.tags.some((t) => !Number.isInteger(t.id))
@@ -66,9 +95,7 @@ function fields(copy: Copy) {
     content: copy.content,
     previewText: copy.previewText,
     thumbnailUrl: copy.thumbnailUrl,
-    blockAudienceMap: copy.blockAudienceMap,
-    readPermission: copy.readPermission,
-    postVisibility: copy.postVisibility,
+    postAccess: copy.postAccess,
     categoryId: copy.category.id,
     tagIds: copy.tags.map((t) => t.id).sort((a, b) => a - b),
   };
@@ -77,7 +104,12 @@ function fields(copy: Copy) {
 function matches(row: PostRevisionEntity, copy: Copy) {
   return (
     row &&
-    Object.entries(fields(copy)).every(([k, v]) => isDeepStrictEqual(row[k], v))
+    openManuscript(row) &&
+    Object.entries(fields(copy)).every(([k, v]) =>
+      k === 'postAccess'
+        ? samePostAccess(row.postAccess, copy.postAccess)
+        : isDeepStrictEqual(row[k], v),
+    )
   );
 }
 
@@ -87,6 +119,12 @@ export async function importPair(
   savedAt: Date,
 ) {
   const { before, after } = pair;
+  if (
+    before.id !== after.id ||
+    !openManuscript(before) ||
+    !openManuscript(after)
+  )
+    throw Error('공개 원고만 이관할 수 있습니다.');
   const id = after.id;
   const changedAt = new Date(after.contentUpdatedAt);
   if (!(savedAt >= new Date(before.createdAt) && savedAt < changedAt))
@@ -95,25 +133,22 @@ export async function importPair(
     where: { id },
     lock: { mode: 'pessimistic_write' },
   });
+  if (post) post.blockAudienceMap = await loadCurrentAudience(tx, post);
   if (
     !post ||
+    !openManuscript(post) ||
     post.contentUpdatedAt?.getTime() !== changedAt.getTime() ||
     post.createdAt.getTime() !== new Date(after.createdAt).getTime() ||
-    ![
-      'title',
-      'content',
-      'previewText',
-      'thumbnailUrl',
-      'readPermission',
-      'postVisibility',
-      'blockAudienceMap',
-    ].every((k) => isDeepStrictEqual(post[k], after[k]))
+    !['title', 'content', 'previewText', 'thumbnailUrl'].every((k) =>
+      isDeepStrictEqual(post[k], after[k]),
+    )
   )
     throw Error('현재 글이 교체 직후 사본과 다릅니다.');
   const rows = await tx.find(PostRevisionEntity, {
     where: { postId: id },
     order: { revisionNo: 'ASC' },
   });
+  await loadRevisionAudiences(tx, rows);
   if (
     rows.length === 2 &&
     post.currentRevision === 2 &&
@@ -160,6 +195,7 @@ export async function importPair(
     where: { postId: id },
     order: { revisionNo: 'ASC' },
   });
+  await loadRevisionAudiences(tx, [first, second].filter(Boolean));
   if (
     !matches(first, before) ||
     !matches(second, after) ||

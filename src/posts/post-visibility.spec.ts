@@ -1,26 +1,60 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { validate } from 'class-validator';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { PostEntity } from './entities/post.entity';
 import { PostsService } from './posts.service';
+import { openManuscript } from './revisions.service';
 import { postReference } from './util/postReference';
 import {
+  bodyLevel,
+  defaultPostAccess,
   effectiveVisibility,
-  normalizePostVisibility,
-  PostVisibility,
+  POST_ACCESS_KEYS,
+  VISIBILITY_KEYS,
 } from './util/postVisibility';
+import { LegacyVisibility, resolvePostAccess } from './util/postAccessInput';
+import { canReadPost } from './util/canReadPost';
+
+jest.mock('./revision-audience', () => ({
+  ...jest.requireActual('./revision-audience'),
+  loadCurrentAudience: async () => ({}),
+}));
 
 const { GUEST, MEMBER, HOST } = RolesEnum;
-const info = normalizePostVisibility(null);
-const hidden = normalizePostVisibility(HOST);
-const custom: PostVisibility = {
+const info: LegacyVisibility = {
+  preset: 'info',
+  listed: true,
+  title: true,
+  preview: true,
+  thumbnail: true,
+  tags: true,
+  category: true,
+  date: true,
+  views: true,
+};
+const hidden: LegacyVisibility = {
+  preset: 'hidden',
+  listed: false,
+  title: false,
+  preview: false,
+  thumbnail: false,
+  tags: false,
+  category: false,
+  date: false,
+  views: false,
+};
+const custom: LegacyVisibility = {
   ...hidden,
   preset: 'custom',
   listed: true,
   preview: true,
 };
+const legacyAccess = resolvePostAccess({
+  readPermission: MEMBER,
+  postVisibility: custom,
+});
 const fixture = () =>
   Object.assign(new PostEntity(), {
     id: 5,
@@ -28,8 +62,7 @@ const fixture = () =>
     currentEdition: 1,
     editVersion: 1,
     blockAudienceMap: {},
-    readPermission: MEMBER,
-    postVisibility: custom,
+    postAccess: legacyAccess,
     title: '원제목',
     content: '[]',
     previewText: '원제목 안내, 원제목',
@@ -50,28 +83,38 @@ const fixture = () =>
 
 describe('글별 노출 설정', () => {
   it.each([
-    [null, 'info'],
-    [GUEST, 'info'],
-    [MEMBER, 'masked'],
-    [HOST, 'hidden'],
-  ] as const)('%s 글의 발행 기본값은 %s', (permission, preset) => {
-    expect(normalizePostVisibility(permission).preset).toBe(preset);
-  });
+    [null, info],
+    [GUEST, info],
+    [MEMBER, { ...info, preset: 'masked', title: false, preview: false }],
+    [HOST, hidden],
+  ] as const)(
+    '%s 글의 발행 기본값과 기존 프리셋이 동일하다',
+    (permission, preset) => {
+      expect(resolvePostAccess({ readPermission: permission })).toEqual(
+        resolvePostAccess({
+          readPermission: permission,
+          postVisibility: preset,
+        }),
+      );
+    },
+  );
 
-  it('공개 글은 전체 공개를 강제하고 숨김 글은 모든 항목을 끈다', () => {
-    expect(normalizePostVisibility(null, hidden)).toEqual(info);
+  it('불리언 글의 전체 공개, 글 숨김과 본문 등급을 보존한다', () => {
     expect(
-      normalizePostVisibility(GUEST, { ...custom, listed: false }),
-    ).toEqual({
-      ...hidden,
-      preset: 'custom',
-    });
-    const post = { ...fixture(), postVisibility: hidden };
+      resolvePostAccess({ readPermission: null, postVisibility: hidden }),
+    ).toEqual(defaultPostAccess(null));
+    const post = {
+      ...fixture(),
+      postAccess: resolvePostAccess({
+        readPermission: MEMBER,
+        postVisibility: { ...custom, listed: false },
+      }),
+    };
+    expect(
+      Object.values(post.postAccess).every((level) => level === MEMBER),
+    ).toBe(true);
     expect(postReference(post, GUEST)).toBeNull();
     expect(postReference(post, MEMBER)?.title).toBe('원제목');
-    expect(effectiveVisibility({ ...post, readPermission: null }).listed).toBe(
-      true,
-    );
   });
 
   it('설정 누락·잘못된 형식·프리셋과의 불일치를 수정 요청에서 거부한다', async () => {
@@ -86,9 +129,7 @@ describe('글별 노출 설정', () => {
     ]) {
       const dto = Object.assign(new UpdatePostDto(), { postVisibility });
       expect(await validate(dto)).toHaveLength(1);
-      expect(() => normalizePostVisibility(MEMBER, dto.postVisibility)).toThrow(
-        BadRequestException,
-      );
+      expect(() => resolvePostAccess(dto)).toThrow(BadRequestException);
     }
     expect(await validate(new UpdatePostDto())).toHaveLength(0);
   });
@@ -114,7 +155,7 @@ describe('글별 노출 설정', () => {
       visibility: { title: false, preview: true, listed: true },
     });
     expect(JSON.stringify(item)).not.toMatch(
-      /원제목|가린 |hidden-cover|postVisibility|preset/,
+      /원제목|가린 |hidden-cover|postAccess|postVisibility|preset/,
     );
     expect(postReference(post, GUEST)?.title).toBe(item.title);
     for (const role of [MEMBER, HOST]) {
@@ -128,7 +169,7 @@ describe('글별 노출 설정', () => {
         visibility: { title: true, preview: true, tags: true, category: true },
       });
     }
-    post.postVisibility = { ...custom, title: true, preview: false };
+    post.postAccess = { ...legacyAccess, title: 'public', preview: MEMBER };
     post.previewText = '제';
     expect(PostListItemResponseDto.fromEntity(post).title).toBe('원제목');
   });
@@ -150,19 +191,19 @@ describe('글별 노출 설정', () => {
     ] as const) {
       expect(
         (await service.findPostDetail(5, { userId, role, email: '' }))
-          .postVisibility,
-      ).toEqual(custom);
+          .postAccess,
+      ).toEqual(legacyAccess);
     }
     expect(
       (await service.findPostDetail(5, { userId: 8, role: MEMBER, email: '' }))
-        .postVisibility,
+        .postAccess,
     ).toBeUndefined();
     await expect(service.findPostDetail(5, null)).rejects.toMatchObject({
       status: 403,
     });
   });
 
-  it('부분 수정은 설정과 본문을 보존하고, 등급이 바뀔 때만 기본값을 갱신한다', async () => {
+  it('부분 수정은 나머지 등급과 본문을 보존하고, 읽은 시점과 다른 권한을 덮어쓰지 않는다', async () => {
     const post = fixture();
     const locked = { ...post };
     const repo = {
@@ -173,7 +214,7 @@ describe('글별 노출 설정', () => {
             query: jest.fn(),
             getRepository: () => ({
               findOne: async () => locked,
-              insert: jest.fn(),
+              insert: jest.fn().mockResolvedValue({ identifiers: [{ id: 2 }] }),
               update: jest.fn(),
               save: async (updated) => Object.assign(locked, updated),
             }),
@@ -200,27 +241,277 @@ describe('글별 노출 설정', () => {
         },
       );
     await patch({ readPermission: MEMBER });
-    expect(post.postVisibility).toEqual(custom);
+    expect(post.postAccess).toEqual(legacyAccess);
     await patch({ postVisibility: hidden });
+    const previous = resolvePostAccess({
+      readPermission: MEMBER,
+      postVisibility: hidden,
+    });
     await patch({ title: '수정' });
     expect(post).toMatchObject({
-      postVisibility: hidden,
+      postAccess: previous,
       content: '[]',
       previewText: '원제목 안내, 원제목',
       tags: [{ id: 3 }],
       category: { id: 9 },
     });
     await patch({ readPermission: GUEST });
-    expect(post.postVisibility).toEqual(info);
+    expect(post.postAccess).toEqual({ ...previous, body: GUEST });
     await patch({ readPermission: HOST });
-    expect(post.postVisibility).toEqual(hidden);
-    await patch({ readPermission: null, postVisibility: custom });
-    expect(post.postVisibility).toEqual(info);
-    locked.readPermission = HOST;
-    locked.postVisibility = hidden;
+    expect(post.postAccess).toEqual({ ...previous, body: HOST });
+    await patch({ postAccess: defaultPostAccess(null) });
+    expect(post.postAccess).toEqual(defaultPostAccess(null));
+    locked.postAccess = defaultPostAccess(HOST);
     await expect(patch({ title: '늦게 도착한 편집' })).rejects.toMatchObject({
       status: 409,
     });
     expect(locked.title).toBe('수정');
+  });
+});
+
+describe('항목별 열람 등급', () => {
+  const all = defaultPostAccess(null);
+  const levels = ['public', GUEST, MEMBER, HOST] as const;
+  const readers = [null, GUEST, MEMBER, HOST];
+  const keys = POST_ACCESS_KEYS;
+
+  it.each(readers)(
+    '%s 독자는 글 접근과 항목 등급을 모두 충족해야 한다',
+    (role) => {
+      const rank = readers.indexOf(role);
+      for (const [min, listed] of levels.entries()) {
+        for (const [required, grade] of levels.entries()) {
+          const postAccess = {
+            ...all,
+            listed,
+            body: grade,
+            title: grade,
+            preview: grade,
+            thumbnail: grade,
+            tags: grade,
+            category: grade,
+            date: grade,
+            views: grade,
+          };
+          const post = { postAccess };
+          expect(bodyLevel(post)).toBe(levels[Math.max(min, required)]);
+          expect(canReadPost(post, role)).toBe(rank >= Math.max(min, required));
+          const access = effectiveVisibility(post, role);
+          expect(access.listed).toBe(rank >= min);
+          for (const key of VISIBILITY_KEYS) {
+            if (key !== 'listed')
+              expect(access[key]).toBe(rank >= Math.max(min, required));
+          }
+          expect(resolvePostAccess({ postAccess })).toEqual(postAccess);
+        }
+      }
+    },
+  );
+
+  it('새 형식은 9개의 유효한 등급만 받으며 형식이 틀리면 공개 본문도 숨긴다', async () => {
+    expect(
+      await validate(Object.assign(new UpdatePostDto(), { postAccess: all })),
+    ).toEqual([]);
+    for (const invalid of [
+      { ...all, version: '2' },
+      { ...all, version: 3 },
+      { ...all, preset: 'info' },
+      { ...all, listed: true },
+      { ...all, views: 'owner' },
+      { ...all, date: null },
+      ...keys.map((key) => {
+        const copy = { ...all };
+        delete copy[key];
+        return copy;
+      }),
+    ]) {
+      const dto = Object.assign(new UpdatePostDto(), {
+        postAccess: invalid,
+      });
+      expect(await validate(dto)).toHaveLength(1);
+      expect(() => resolvePostAccess(dto)).toThrow(BadRequestException);
+      for (const role of readers) {
+        const access = effectiveVisibility(
+          { postAccess: dto.postAccess },
+          role,
+        );
+        expect(Object.values(access).some(Boolean)).toBe(false);
+      }
+    }
+  });
+
+  it('구형 요청은 경계에서만 변환하고 두 종류의 권한을 함께 보낼 수 없다', async () => {
+    const old = {
+      version: 2,
+      listed: 'public',
+      title: 'host',
+      preview: 'guest',
+      thumbnail: 'public',
+      tags: 'member',
+      category: 'public',
+      date: 'public',
+      views: 'member',
+    } as const;
+    const current = resolvePostAccess({
+      readPermission: null,
+      postVisibility: old,
+    });
+    expect(current).toEqual({
+      ...all,
+      title: HOST,
+      preview: GUEST,
+      tags: MEMBER,
+      views: MEMBER,
+    });
+    expect(resolvePostAccess({ readPermission: GUEST }, current)).toEqual({
+      ...current,
+      body: GUEST,
+    });
+    expect(resolvePostAccess({}, current)).toEqual(current);
+    expect(() => resolvePostAccess({ postVisibility: info }, current)).toThrow(
+      ConflictException,
+    );
+    expect(resolvePostAccess({ postVisibility: old }, current)).toEqual(
+      current,
+    );
+    expect(() =>
+      resolvePostAccess(
+        { postVisibility: { ...old, title: 'public' } },
+        current,
+      ),
+    ).toThrow(ConflictException);
+    expect(() =>
+      resolvePostAccess({ postVisibility: info }, defaultPostAccess(MEMBER)),
+    ).toThrow(ConflictException);
+    for (const invalid of [
+      { postAccess: all, readPermission: null },
+      { postAccess: all, postVisibility: old },
+      { postAccess: all, postVisibility: info },
+      { postAccess: null },
+      { postVisibility: { ...old, version: 3 } },
+      { postVisibility: { ...old, body: 'guest' } },
+    ]) {
+      const dto = Object.assign(new UpdatePostDto(), invalid);
+      expect(await validate(dto)).toHaveLength(1);
+      expect(() => resolvePostAccess(dto)).toThrow(BadRequestException);
+    }
+  });
+
+  function serviceFor(post: PostEntity) {
+    return new PostsService(
+      { findOne: async () => post } as never,
+      null,
+      { findOne: async () => post.author } as never,
+      null,
+      null,
+      { logPost: jest.fn() } as never,
+      { getViewerGroupIds: async () => [] } as never,
+    );
+  }
+
+  it('본문을 읽는 독자도 숨긴 항목의 원값을 받지 않고, 주인은 익명 공개 범위를 함께 받는다', async () => {
+    const postAccess = {
+      ...all,
+      title: MEMBER,
+      preview: GUEST,
+      thumbnail: HOST,
+      tags: MEMBER,
+      category: HOST,
+      date: HOST,
+      views: MEMBER,
+    };
+    const post = {
+      ...fixture(),
+      postAccess,
+      updatedAt: new Date(),
+    };
+    const service = serviceFor(post);
+    const guest = await service.findPostDetail(5, {
+      userId: 8,
+      role: GUEST,
+      email: '',
+    });
+    expect(guest).toMatchObject({
+      title: '잠긴 글',
+      previewText: '잠긴 글 안내, 잠긴 글',
+      content: post.content,
+      thumbnailUrl: null,
+      createdAt: null,
+      updatedAt: null,
+      contentUpdatedAt: null,
+      category: null,
+      group: null,
+      tags: [],
+      views: null,
+      visibility: { listed: true, title: false, preview: true },
+      publicVisibility: { listed: true, title: false, preview: false },
+    });
+    expect(JSON.stringify(guest)).not.toMatch(
+      /원제목|가린 |hidden-cover|postAccess|postVisibility|editVersion/,
+    );
+    expect((await service.findPostDetail(5, null)).previewText).toBe(
+      '열람 권한이 필요한 글입니다',
+    );
+    const owner = await service.findPostDetail(5, {
+      userId: 1,
+      role: HOST,
+      email: '',
+    });
+    expect(owner).toMatchObject({
+      postAccess,
+      visibility: { title: true, preview: true },
+      publicVisibility: guest.publicVisibility,
+      title: post.title,
+      previewText: post.previewText,
+      views: 42,
+    });
+    post.postAccess = { ...postAccess, listed: MEMBER };
+    await expect(service.findPostDetail(5, null)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(postReference(post, GUEST)).toBeNull();
+    post.postAccess = { ...postAccess, listed: 'public' };
+    post.postAccess.body = MEMBER;
+    await expect(service.findPostDetail(5, null)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+
+  it.each([
+    [GUEST, MEMBER],
+    [MEMBER, HOST],
+  ])('작성자 %s는 %s 항목을 생성·수정할 수 없다', async (role, higher) => {
+    const post = { ...fixture(), postAccess: all };
+    const user = { role, userId: post.author.id, email: '' };
+    const service = serviceFor(post);
+    for (const key of keys) {
+      const postAccess = { ...all, [key]: higher };
+      const request = {
+        ...post,
+        categoryId: post.category.id,
+        tagIds: [],
+        postAccess,
+      };
+      await expect(service.createPost(request, user)).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(
+        service.updatePost(post.id, { postAccess, editVersion: 1 }, user),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('이전 판 공개는 본문뿐 아니라 8개 항목도 전체 공개여야 한다', () => {
+    const post = {
+      ...fixture(),
+      content: '[{"type":"paragraph"}]',
+      postAccess: all,
+    };
+    expect(openManuscript(post)).toBe(true);
+    for (const key of keys) {
+      expect(
+        openManuscript({ ...post, postAccess: { ...all, [key]: GUEST } }),
+      ).toBe(false);
+    }
   });
 });

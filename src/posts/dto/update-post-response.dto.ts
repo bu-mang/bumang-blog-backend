@@ -1,5 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
+import { legacyReadPermission } from '../util/postAccessInput';
+import { ACCESS_LEVELS, AccessLevel, bodyLevel } from '../util/postVisibility';
 import { RolesEnum } from 'src/users/const/roles.const';
 
 export class UpdatePostResponseDto {
@@ -44,8 +46,16 @@ export class UpdatePostResponseDto {
   @ApiProperty({
     example: 'guest',
     enum: RolesEnum,
+    nullable: true,
+    deprecated: true,
   })
-  readPermission: RolesEnum;
+  readPermission: RolesEnum | null;
+
+  @ApiProperty({
+    enum: [...ACCESS_LEVELS],
+    description: '글 접근 등급을 반영한 본문 읽기 권한',
+  })
+  bodyLevel: AccessLevel;
 
   static fromEntity(post: PostEntity): UpdatePostResponseDto {
     const dto = new UpdatePostResponseDto();
@@ -59,7 +69,8 @@ export class UpdatePostResponseDto {
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
     dto.episode = post.episode ?? null;
-    dto.readPermission = post.readPermission;
+    dto.bodyLevel = bodyLevel(post);
+    dto.readPermission = legacyReadPermission(dto.bodyLevel);
 
     return dto;
   }

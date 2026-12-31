@@ -4,12 +4,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, QueryFailedError, Repository } from 'typeorm';
 import { UserGroupEntity } from './entities/user-group.entity';
 import { UserGroupMembershipEntity } from './entities/user-group-membership.entity';
 import { UserEntity } from 'src/users/entities/user.entity';
 import { CreateUserGroupDto } from './dto/create-user-group.dto';
 import { UpdateUserGroupDto } from './dto/update-user-group.dto';
+import { referencesInlineGroup } from 'src/posts/util/maskContent';
 import { resolveSlug } from 'src/common/util/slugify';
 
 @Injectable()
@@ -19,8 +20,6 @@ export class UserGroupsService {
     private readonly groupRepo: Repository<UserGroupEntity>,
     @InjectRepository(UserGroupMembershipEntity)
     private readonly membershipRepo: Repository<UserGroupMembershipEntity>,
-    @InjectRepository(UserEntity)
-    private readonly userRepo: Repository<UserEntity>,
   ) {}
 
   async findAll() {
@@ -84,29 +83,66 @@ export class UserGroupsService {
       if (dup) throw new ConflictException('slug already in use');
     }
 
-    Object.assign(group, dto);
-    return this.groupRepo.save(group);
+    // 이름을 고치는 동안 바뀐 활성 상태를 이전 값으로 덮어쓰지 않는다.
+    if (Object.values(dto).some((value) => value !== undefined)) {
+      await this.groupRepo.update(id, dto);
+    }
+    const updated = await this.groupRepo.findOneBy({ id });
+    if (!updated) throw new NotFoundException('Group not found');
+    return updated;
   }
 
   async remove(id: number) {
-    const group = await this.groupRepo.findOne({ where: { id } });
-    if (!group) throw new NotFoundException(`Group ${id} not found`);
-    await this.groupRepo.remove(group);
+    const inUse = () =>
+      new ConflictException(
+        '글 또는 과거 판본에서 사용하는 그룹이에요. 삭제 대신 비활성화해 주세요.',
+      );
+    try {
+      await this.groupRepo.manager.transaction(async (tx) => {
+        // 발행 과정에서 그룹을 읽기 잠금하므로 새 연결과 삭제가 엇갈리지 않는다.
+        const group = await tx.findOne(UserGroupEntity, {
+          where: { id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!group) throw new NotFoundException(`Group ${id} not found`);
+        // 블록 연결은 FK RESTRICT가 보호한다. 문장 제한은 BlockNote JSON 안에 있다.
+        const manuscripts: { content: string }[] = await tx.query(`
+          SELECT content FROM post_revision WHERE content LIKE '%masked%' OR strpos(content, chr(92)||'u')>0
+          UNION ALL
+          SELECT content FROM post_entity WHERE content LIKE '%masked%' OR strpos(content, chr(92)||'u')>0
+        `);
+        if (
+          manuscripts.some(({ content }) => referencesInlineGroup(content, id))
+        )
+          throw inUse();
+        await tx.delete(UserGroupEntity, id);
+      });
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        ['23001', '23503'].includes(error.driverError.code) &&
+        error.driverError.constraint === 'FK_revision_block_group'
+      )
+        throw inUse();
+      throw error;
+    }
   }
 
   async addMember(groupId: number, userId: number) {
-    const group = await this.groupRepo.findOne({ where: { id: groupId } });
-    if (!group) throw new NotFoundException(`Group ${groupId} not found`);
-    const user = await this.userRepo.findOne({ where: { id: userId } });
-    if (!user) throw new NotFoundException(`User ${userId} not found`);
-
-    const existing = await this.membershipRepo.findOne({
-      where: { groupId, userId },
+    return this.groupRepo.manager.transaction(async (tx) => {
+      const group = await tx.findOne(UserGroupEntity, {
+        where: { id: groupId },
+        lock: { mode: 'pessimistic_read' },
+      });
+      if (!group) throw new NotFoundException(`Group ${groupId} not found`);
+      if (!group.isActive)
+        throw new ConflictException('비활성 그룹에는 멤버를 추가할 수 없어요.');
+      if (!(await tx.existsBy(UserEntity, { id: userId })))
+        throw new NotFoundException(`User ${userId} not found`);
+      if (await tx.existsBy(UserGroupMembershipEntity, { groupId, userId }))
+        throw new ConflictException('User is already a member');
+      return tx.save(UserGroupMembershipEntity, { groupId, userId });
     });
-    if (existing) throw new ConflictException('User is already a member');
-
-    const membership = this.membershipRepo.create({ groupId, userId });
-    return this.membershipRepo.save(membership);
   }
 
   async removeMember(groupId: number, userId: number) {
@@ -121,10 +157,12 @@ export class UserGroupsService {
    * viewer가 속한 group id 집합. 마스킹 판정에 사용.
    * 비로그인은 빈 Set.
    */
-  async getViewerGroupIds(userId: number | null | undefined): Promise<Set<number>> {
+  async getViewerGroupIds(
+    userId: number | null | undefined,
+  ): Promise<Set<number>> {
     if (!userId) return new Set();
     const memberships = await this.membershipRepo.find({
-      where: { userId },
+      where: { userId, group: { isActive: true } },
       select: ['groupId'],
     });
     return new Set(memberships.map((m) => m.groupId));
@@ -140,9 +178,7 @@ export class UserGroupsService {
       select: ['id'],
     });
     if (found.length !== groupIds.length) {
-      const missing = groupIds.filter(
-        (id) => !found.some((g) => g.id === id),
-      );
+      const missing = groupIds.filter((id) => !found.some((g) => g.id === id));
       throw new NotFoundException(`Groups not found: ${missing.join(', ')}`);
     }
   }

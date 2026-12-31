@@ -3,6 +3,7 @@ import { PostsService } from './posts.service';
 import { PostsController } from './posts.controller';
 import { RevisionsController } from './revisions.controller';
 import { RevisionsService } from './revisions.service';
+import { PostRevisionBlockAudienceEntity } from './entities/post-revision-block-audience.entity';
 import { PostRevisionEntity } from './entities/post-revision.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PostEntity } from './entities/post.entity';
@@ -20,6 +21,7 @@ import { AuditModule } from 'src/audit/audit.module';
     TypeOrmModule.forFeature([
       PostEntity,
       PostRevisionEntity,
+      PostRevisionBlockAudienceEntity,
       UserEntity,
       TagsEntity,
       CategoryEntity,

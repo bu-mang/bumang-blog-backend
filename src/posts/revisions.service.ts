@@ -8,19 +8,23 @@ import { DataSource, EntityManager } from 'typeorm';
 import { CurrentUserDto } from 'src/common/dto/current-user.dto';
 import { PostEntity } from './entities/post.entity';
 import { PostRevisionEntity } from './entities/post-revision.entity';
-import { canReadPost } from './util/canReadPost';
+import {
+  loadCurrentAudience,
+  loadRevisionAudiences,
+} from './revision-audience';
+import { canReadFullPost, postAccessSelect } from './util/postVisibility';
 import type { RevisionVisibilityDto } from './revisions.controller';
 
 type Manuscript = Pick<
   PostEntity,
-  'content' | 'readPermission' | 'blockAudienceMap'
+  'content' | 'postAccess' | 'blockAudienceMap'
 >;
 
 // 판본 URL은 그룹별 마스킹을 하지 않는다. 원고 전체를 익명 독자에게
 // 보여줄 수 있는 경우에만 허용한다. 표·자식 블록의 인라인 마스크도 검사한다.
 export function openManuscript(post: Manuscript): boolean {
   if (
-    post.readPermission !== null ||
+    !canReadFullPost(post, null) ||
     !post.blockAudienceMap ||
     Array.isArray(post.blockAudienceMap) ||
     typeof post.blockAudienceMap !== 'object' ||
@@ -58,6 +62,7 @@ function checkId(n: number) {
 }
 
 const summary = {
+  postAccess: postAccessSelect,
   id: true,
   postId: true,
   revisionNo: true,
@@ -93,7 +98,7 @@ export class RevisionsService {
       });
     if (lock) q.setLock('pessimistic_write');
     const post = await q.getOne();
-    if (!post || !canReadPost(post.readPermission, user.role))
+    if (!post || !canReadFullPost(post, user.role))
       throw new NotFoundException();
     return post;
   }
@@ -107,11 +112,11 @@ export class RevisionsService {
       );
       const rows = await tx.find(PostRevisionEntity, {
         where: { postId: id },
-        select: { ...summary, readPermission: true },
+        select: summary,
         order: { revisionNo: 'DESC' },
       });
-      const items = rows.flatMap(({ readPermission, ...item }) =>
-        canReadPost(readPermission, user.role) ? [item] : [],
+      const items = rows.flatMap(({ postAccess, ...item }) =>
+        canReadFullPost({ postAccess }, user.role) ? [item] : [],
       );
       return { editVersion, currentEdition, currentRevision, items };
     });
@@ -128,15 +133,13 @@ export class RevisionsService {
           content: true,
           previewText: true,
           thumbnailUrl: true,
-          blockAudienceMap: true,
-          readPermission: true,
-          postVisibility: true,
           categoryId: true,
           tagIds: true,
         },
       });
-      if (!row || !canReadPost(row.readPermission, user.role))
+      if (!row || !canReadFullPost(row, user.role))
         throw new NotFoundException();
+      await loadRevisionAudiences(tx, [row]);
       return row;
     });
   }
@@ -154,7 +157,7 @@ export class RevisionsService {
         postId: id,
         revisionNo: no,
       });
-      if (!row || !canReadPost(row.readPermission, user.role))
+      if (!row || !canReadFullPost(row, user.role))
         throw new NotFoundException();
       const published = await tx.findOneBy(PostRevisionEntity, {
         postId: id,
@@ -170,6 +173,8 @@ export class RevisionsService {
         );
       }
       if (request.isPublic) {
+        current.blockAudienceMap = await loadCurrentAudience(tx, current);
+        await loadRevisionAudiences(tx, [row]);
         if (
           row.editionNo >= current.currentEdition ||
           !openManuscript(current) ||
@@ -194,7 +199,9 @@ export class RevisionsService {
   private async readable(tx: EntityManager, id: number) {
     checkId(id);
     const post = await tx.findOneBy(PostEntity, { id });
-    if (!post || !openManuscript(post)) throw new NotFoundException();
+    if (!post) throw new NotFoundException();
+    post.blockAudienceMap = await loadCurrentAudience(tx, post);
+    if (!openManuscript(post)) throw new NotFoundException();
     return post;
   }
 
@@ -206,6 +213,7 @@ export class RevisionsService {
         where: { postId: id, isPublic: true },
         order: { editionNo: 'DESC' },
       });
+      await loadRevisionAudiences(tx, rows);
       return rows
         .filter((r) => r.editionNo < post.currentEdition && openManuscript(r))
         .map(({ editionNo, title, createdAt, isBaseline }) => ({
@@ -226,8 +234,9 @@ export class RevisionsService {
         editionNo: no,
         isPublic: true,
       });
-      if (!row || no >= post.currentEdition || !openManuscript(row))
-        throw new NotFoundException();
+      if (!row || no >= post.currentEdition) throw new NotFoundException();
+      await loadRevisionAudiences(tx, [row]);
+      if (!openManuscript(row)) throw new NotFoundException();
       const { editionNo, title, content, createdAt, isBaseline } = row;
       return {
         postId: id,

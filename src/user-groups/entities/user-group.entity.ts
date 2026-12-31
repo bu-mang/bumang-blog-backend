@@ -25,6 +25,10 @@ export class UserGroupEntity {
   @Column({ length: 20, nullable: true })
   color: string | null;
 
+  // 비활성화해도 기존 원고의 제한과 멤버십은 보존한다.
+  @Column({ default: true })
+  isActive: boolean;
+
   @CreateDateColumn()
   createdAt: Date;
 

@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { CategoriesService } from 'src/categories/categories.service';
 import { CategoryEntity } from 'src/categories/entities/category.entity';
@@ -9,7 +13,8 @@ import { AppLoggerService } from 'src/logger/app-logger.service';
 import { PostEntity } from 'src/posts/entities/post.entity';
 import { SeriesEntity } from 'src/posts/entities/series.entity';
 import { PostsService } from 'src/posts/posts.service';
-import { normalizePostVisibility } from 'src/posts/util/postVisibility';
+import { defaultPostAccess } from 'src/posts/util/postVisibility';
+import { appendRevision } from 'src/posts/post-publication';
 import { TagsEntity } from 'src/tags/entities/tag.entity';
 import { TagsService } from 'src/tags/tags.service';
 import { UserGroupsService } from 'src/user-groups/user-groups.service';
@@ -101,30 +106,34 @@ pgTest(
         ...base,
         title: 'Hidden',
         episode: 1,
-        readPermission: HOST,
-        postVisibility: normalizePostVisibility(HOST),
+        postAccess: defaultPostAccess(HOST),
         tags: [tag],
       });
       const custom = await posts.save({
         ...base,
         title: 'Listed',
         episode: 2,
-        readPermission: MEMBER,
         tags: [tag],
-        postVisibility: {
-          ...normalizePostVisibility(HOST),
-          preset: 'custom',
-          listed: true,
-          title: true,
+        postAccess: {
+          listed: 'public',
+          title: 'public',
+          body: MEMBER,
+          thumbnail: MEMBER,
+          preview: MEMBER,
+          tags: MEMBER,
+          category: MEMBER,
+          date: MEMBER,
+          views: MEMBER,
         },
       });
       const info = await posts.save({
         ...base,
         title: 'Notice',
         episode: 3,
-        readPermission: GUEST,
-        postVisibility: normalizePostVisibility(GUEST),
+        postAccess: defaultPostAccess(GUEST),
       });
+      for (const post of [hidden, custom, info])
+        await appendRevision(manager, post, {}, author.id);
       await comments.save({ author, post: hidden, content: 'private-comment' });
 
       for (const role of [null, GUEST, MEMBER, HOST]) {
@@ -233,11 +242,22 @@ pgTest(
         (await feed.findPostDetail(custom.id, { ...writer, role: MEMBER }))
           .episode,
       ).toBe(1);
+      const memberOnly = {
+        listed: MEMBER,
+        body: MEMBER,
+        title: MEMBER,
+        preview: MEMBER,
+        thumbnail: MEMBER,
+        tags: MEMBER,
+        category: MEMBER,
+        date: MEMBER,
+        views: MEMBER,
+      };
       await feed.updatePost(
         custom.id,
         {
           editVersion: custom.editVersion,
-          postVisibility: normalizePostVisibility(HOST),
+          postAccess: memberOnly,
         },
         writer,
       );
@@ -252,16 +272,186 @@ pgTest(
         title: custom.title,
         content: custom.content,
         previewText: custom.previewText,
-        readPermission: MEMBER,
         category: { id: category.id },
         tags: [{ id: tag.id }],
         seriesId: series.id,
         episode: 2,
-        postVisibility: normalizePostVisibility(HOST),
+        postAccess: memberOnly,
       });
       expect(
         (await feed.findSeriesEpisodes(series.id, MEMBER)).map((p) => p.id),
       ).toEqual([custom.id, info.id]);
+
+      // 본문과 독립적인 최소 등급이 필터·페이지네이션과 상세에서 일치해야 한다.
+      const access = {
+        body: 'member',
+        listed: 'public',
+        title: 'public',
+        preview: 'guest',
+        thumbnail: 'member',
+        tags: 'host',
+        category: 'guest',
+        date: 'host',
+        views: 'member',
+      } as const;
+      const privateTag = await tags.save({
+        title: 'Owner only',
+        slug: 'owner-only',
+        group,
+      });
+      const granular = await posts.save({
+        ...base,
+        title: 'Granular',
+        postAccess: access,
+        episode: 4,
+        tags: [privateTag],
+      });
+      await appendRevision(manager, granular, {}, author.id);
+      const publicFlags = {
+        listed: true,
+        title: true,
+        preview: false,
+        thumbnail: false,
+        tags: false,
+        category: false,
+        date: false,
+        views: false,
+      };
+      for (const role of [null, GUEST, MEMBER, HOST]) {
+        const reader = role ? { ...writer, userId: author.id + 1, role } : null;
+        const body = role === MEMBER || role === HOST;
+        const expected = {
+          ...publicFlags,
+          preview: !!role,
+          category: !!role,
+          thumbnail: body,
+          views: body,
+          tags: role === HOST,
+          date: role === HOST,
+        };
+        const episodes = await feed.findSeriesEpisodes(series.id, role);
+        const card = episodes.find((item) => item.id === granular.id);
+        expect(card.visibility).toEqual(expected);
+        expect(card.previewText === base.previewText).toBe(!!role);
+        expect(card.thumbnailUrl === base.thumbnailUrl).toBe(body);
+        expect(card.view != null).toBe(body);
+        expect(card.createdAt != null).toBe(role === HOST);
+        expect(
+          (await feed.findPosts(1, 10, { tagSlugs: [privateTag.slug] }, role))
+            .totalCount,
+        ).toBe(role === HOST ? 1 : 0);
+        expect(
+          (
+            await feed.findPosts(1, 10, { categorySlug: category.slug }, role)
+          ).data.some((item) => item.id === granular.id),
+        ).toBe(!!role);
+        if (body) {
+          const detail = await feed.findPostDetail(granular.id, reader);
+          expect(detail.visibility).toEqual(expected);
+          expect(detail.publicVisibility).toEqual(publicFlags);
+          expect(detail.tags).toHaveLength(role === HOST ? 1 : 0);
+          expect(detail.createdAt != null).toBe(role === HOST);
+          if (role !== HOST) expect(detail.postAccess).toBeUndefined();
+          else expect(detail.postAccess).toEqual(access);
+          expect(detail.bodyLevel).toBe(MEMBER);
+        } else {
+          await expect(
+            feed.findPostDetail(granular.id, reader),
+          ).rejects.toThrow(ForbiddenException);
+        }
+      }
+      const blocked = await posts.save({
+        ...base,
+        title: 'Blocked',
+        episode: 5,
+        postAccess: { ...access, body: 'public', listed: 'host' },
+      });
+      const masked = await posts.save({
+        ...base,
+        title: 'Private title',
+        previewText: 'Private title / visible',
+        episode: 6,
+        postAccess: {
+          ...access,
+          body: 'public',
+          title: 'host',
+          preview: 'public',
+        },
+        tags: [privateTag],
+      });
+      await appendRevision(manager, blocked, {}, author.id);
+      await appendRevision(manager, masked, {}, author.id);
+      await comments.save({ author, post: blocked, content: 'hidden thread' });
+      await comments.save({ author, post: masked, content: 'visible thread' });
+      expect(await commentService.findCommentsInPostDetail(blocked.id)).toEqual(
+        [],
+      );
+      expect(
+        JSON.stringify(
+          await commentService.findCommentsInPostDetail(masked.id),
+        ),
+      ).not.toContain(masked.title);
+      expect(
+        (await feed.findPosts(1, 20, {}, null)).data.some(
+          (p) => p.id === blocked.id,
+        ),
+      ).toBe(false);
+      const member = { ...writer, role: MEMBER, userId: author.id + 1 };
+      await expect(feed.findPostDetail(blocked.id, member)).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(feed.addView(blocked.id, MEMBER)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect((await feed.findAdjacentPosts(granular.id, member)).next.id).toBe(
+        masked.id,
+      );
+      expect((await feed.findAdjacentPosts(granular.id, writer)).next.id).toBe(
+        blocked.id,
+      );
+      const detail = await feed.findPostDetail(masked.id, null);
+      expect(detail).toMatchObject({
+        title: '잠긴 글',
+        previewText: '잠긴 글 / visible',
+        content: base.content,
+        category: null,
+        group: null,
+        tags: [],
+        createdAt: null,
+        updatedAt: null,
+        thumbnailUrl: null,
+        views: null,
+      });
+      expect((await feed.addView(masked.id)).view).toBeNull();
+      expect(JSON.stringify(detail)).not.toContain(masked.title);
+      await expect(
+        feed.updatePost(
+          granular.id,
+          {
+            editVersion: granular.editVersion,
+            postVisibility: {
+              preset: 'masked',
+              listed: true,
+              title: false,
+              preview: false,
+              thumbnail: true,
+              tags: true,
+              category: true,
+              date: true,
+              views: true,
+            },
+          },
+          writer,
+        ),
+      ).rejects.toThrow(ConflictException);
+      await feed.updatePost(
+        granular.id,
+        { editVersion: granular.editVersion, readPermission: GUEST },
+        writer,
+      );
+      expect(
+        (await posts.findOneByOrFail({ id: granular.id })).postAccess,
+      ).toEqual({ ...access, body: GUEST });
     } finally {
       if (runner.isTransactionActive) await runner.rollbackTransaction();
       await runner.release();

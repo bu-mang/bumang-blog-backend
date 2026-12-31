@@ -5,16 +5,11 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { resolvePostAccess } from './util/postAccessInput';
+import { loadCurrentAudience } from './revision-audience';
 import { saveWithSeries } from './post-series';
 import { assertEditVersion } from './post-publication';
-import {
-  In,
-  LessThan,
-  MoreThan,
-  QueryFailedError,
-  Repository,
-  SelectQueryBuilder,
-} from 'typeorm';
+import { In, QueryFailedError, Repository, SelectQueryBuilder } from 'typeorm';
 import { PostEntity } from './entities/post.entity';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CreatePostDto } from './dto/create-post.dto';
@@ -30,8 +25,10 @@ import { UpdatePostResponseDto } from './dto/update-post-response.dto';
 import { DeletePostResponseDto } from './dto/delete-post-response.dto';
 import { canReadPost } from './util/canReadPost';
 import {
+  canReadFullPost,
   effectiveVisibility,
-  normalizePostVisibility,
+  POST_ACCESS_KEYS,
+  allowedLevels,
   visiblePostWhere,
 } from './util/postVisibility';
 import { CurrentUserDto } from 'src/common/dto/current-user.dto';
@@ -179,8 +176,7 @@ export class PostsService {
         'post.previewText',
         'post.createdAt',
         'post.contentUpdatedAt',
-        'post.readPermission',
-        'post.postVisibility',
+        ...POST_ACCESS_KEYS.map((key) => `post.postAccess.${key}`),
         'post.thumbnailUrl',
         'post.type',
         'post.view',
@@ -352,7 +348,6 @@ export class PostsService {
       content,
       categoryId,
       tagIds,
-      readPermission = null,
       previewText,
       thumbnailUrl,
       blockAudienceMap,
@@ -380,31 +375,17 @@ export class PostsService {
       );
     }
 
-    // 작성 권한 체크
-    if (user.role === RolesEnum.GUEST) {
-      // USER: null 또는 user 권한으로만 작성 가능
-      if (readPermission && readPermission !== RolesEnum.GUEST) {
-        this.appLoggerService.logPost(
-          'post_creation_permission_denied',
-          undefined,
-          user.userId,
-        );
-        throw new ForbiddenException(
-          `Users can only create public or user-level posts.`,
-        );
-      }
-    } else if (user.role === RolesEnum.MEMBER) {
-      // ADMIN: null, user, admin 권한으로만 작성 가능 (owner 불가)
-      if (readPermission === RolesEnum.HOST) {
-        this.appLoggerService.logPost(
-          'post_creation_permission_denied',
-          undefined,
-          user.userId,
-        );
-        throw new ForbiddenException(`Admins cannot create owner-only posts.`);
-      }
+    const postAccess = resolvePostAccess(createPostDto);
+    if (!canCreateOrUpdatePost({ postAccess }, user.role)) {
+      this.appLoggerService.logPost(
+        'post_creation_permission_denied',
+        undefined,
+        user.userId,
+      );
+      throw new ForbiddenException(
+        '본인 등급보다 높은 열람 권한을 지정할 수 없습니다.',
+      );
     }
-    // OWNER는 모든 권한으로 작성 가능 (체크 불필요)
 
     const existingCategory = await this.categoryRepo.findOne({
       where: { id: categoryId },
@@ -435,17 +416,11 @@ export class PostsService {
       }
     }
 
-    const normalizedBlockAudience = blockAudienceMap ?? {};
-
     const post = this.postRepo.create({
       title,
       content,
       previewText,
-      readPermission,
-      postVisibility: normalizePostVisibility(
-        readPermission,
-        createPostDto.postVisibility,
-      ),
+      postAccess,
       thumbnailUrl,
       type: postType,
       author: existingAuthor,
@@ -453,8 +428,8 @@ export class PostsService {
       tags: validTags,
       comments: [],
       clientRequestId: clientRequestId ?? null,
-      blockAudienceMap: normalizedBlockAudience,
     });
+    post.blockAudienceMap = blockAudienceMap ?? {};
 
     try {
       await saveWithSeries(
@@ -521,7 +496,7 @@ export class PostsService {
     }
 
     const userRole = currentUser?.role || null;
-    if (!canReadPost(post.readPermission, userRole)) {
+    if (!canReadPost(post, userRole)) {
       this.appLoggerService.logPost(
         'post_access_denied',
         id,
@@ -546,12 +521,13 @@ export class PostsService {
       (currentUser.role === RolesEnum.HOST ||
         post.author?.id === currentUser.userId);
 
-    const blockMap = post.blockAudienceMap ?? {};
+    const blockMap = await loadCurrentAudience(this.postRepo.manager, post);
+    post.blockAudienceMap = blockMap;
 
     // 라벨용 병합 맵: 블록레벨 audience ∪ 블록 안 인라인 masked 그룹(중복 제거).
     // 마스킹 자체는 blockMap(블록레벨)만 쓰고, 인라인은 maskContent가 content 내부에서 처리한다.
     const inlineAudience = extractInlineAudience(post.content);
-    const mergedAudience: Record<string, number[]> = {};
+    const mergedAudience: Record<string, number[]> = Object.create(null);
     for (const [id, ids] of Object.entries(blockMap)) {
       if (ids?.length) mergedAudience[id] = [...ids];
     }
@@ -566,14 +542,14 @@ export class PostsService {
     const buildLabels = async (
       pickFor: (blockId: string) => boolean,
     ): Promise<Record<string, string[]>> => {
-      const filtered: Record<string, number[]> = {};
+      const filtered: Record<string, number[]> = Object.create(null);
       for (const [id, ids] of Object.entries(mergedAudience)) {
         if (ids?.length > 0 && pickFor(id)) filtered[id] = ids;
       }
       const allIds = collectGroupIds(filtered);
       if (allIds.length === 0) return {};
       const nameMap = await this.userGroupsService.findNamesByIds(allIds);
-      const out: Record<string, string[]> = {};
+      const out: Record<string, string[]> = Object.create(null);
       for (const [id, ids] of Object.entries(filtered)) {
         const names = ids
           .map((g) => nameMap.get(g))
@@ -583,10 +559,11 @@ export class PostsService {
       return out;
     };
 
-    if (isAuthorOrOwner) {
+    if (isAuthorOrOwner && canReadFullPost(post, userRole)) {
       // owner: 전체 audience-set 블록에 대해 라벨 노출 + 편집용 ID 맵도 함께
       const blockAudienceLabels = await buildLabels(() => true);
       const dto = PostDetailResponseDto.fromEntity(post, {
+        viewerRole: userRole,
         includeBlockAudienceMap: true,
         blockAudienceLabels,
       });
@@ -610,6 +587,7 @@ export class PostsService {
     const blockAudienceLabels = await buildLabels(() => true);
 
     const dto = PostDetailResponseDto.fromEntity(post, {
+      viewerRole: userRole,
       content: maskedJson,
       maskedBlockIds,
       blockAudienceLabels,
@@ -638,7 +616,7 @@ export class PostsService {
     }
 
     const userRole = currentUser?.role || null;
-    if (!canReadPost(post.readPermission, userRole)) {
+    if (!canReadPost(post, userRole)) {
       this.appLoggerService.logPost(
         'post_access_denied',
         id,
@@ -665,7 +643,6 @@ export class PostsService {
       previewText,
       categoryId,
       tagIds,
-      readPermission,
       thumbnailUrl,
       blockAudienceMap,
     } = dto;
@@ -696,7 +673,7 @@ export class PostsService {
     }
 
     const userRole = currentUser.role;
-    if (!canCreateOrUpdatePost(existingPost.readPermission, userRole)) {
+    if (!canCreateOrUpdatePost(existingPost, userRole)) {
       this.appLoggerService.logPost(
         'post_update_permission_denied',
         id,
@@ -763,48 +740,21 @@ export class PostsService {
 
     if (tagIds !== undefined) existingPost.tags = validTags;
 
-    const originalAccess = {
-      readPermission: existingPost.readPermission,
-      postVisibility: existingPost.postVisibility,
-    };
-    const nextPermission =
-      readPermission === undefined
-        ? existingPost.readPermission
-        : readPermission;
-    const visibility = normalizePostVisibility(
-      nextPermission,
-      dto.postVisibility,
-      existingPost,
-    );
-    // 수정 시 권한 체크
-    if (readPermission !== undefined) {
-      if (currentUser.role === RolesEnum.GUEST) {
-        // USER: null 또는 user 권한으로만 수정 가능
-        if (readPermission && readPermission !== RolesEnum.GUEST) {
-          throw new ForbiddenException(
-            'Users can only create public or user-level posts.',
-          );
-        }
-      } else if (currentUser.role === RolesEnum.MEMBER) {
-        // ADMIN: null, user, admin 권한으로만 수정 가능 (owner 불가)
-        if (readPermission === RolesEnum.HOST) {
-          throw new ForbiddenException(
-            'Admins cannot create owner-only posts.',
-          );
-        }
-      }
-      // OWNER는 모든 권한으로 수정 가능
-      existingPost.readPermission = readPermission;
+    const originalAccess = { postAccess: existingPost.postAccess };
+    const postAccess = resolvePostAccess(dto, originalAccess.postAccess);
+    if (!canCreateOrUpdatePost({ postAccess }, userRole)) {
+      throw new ForbiddenException(
+        '본인 등급보다 높은 열람 권한을 지정할 수 없습니다.',
+      );
     }
-    existingPost.postVisibility = visibility;
+    existingPost.postAccess = postAccess;
 
     if (typeof thumbnailUrl === 'string' || thumbnailUrl === null) {
       existingPost.thumbnailUrl = thumbnailUrl;
     }
 
-    if (blockAudienceMap !== undefined) {
-      existingPost.blockAudienceMap = blockAudienceMap;
-    }
+    // 미지정은 현재 판본의 그룹 유지, 빈 객체는 명시적인 해제다.
+    existingPost.blockAudienceMap = blockAudienceMap;
 
     await saveWithSeries(
       this.postRepo,
@@ -833,7 +783,7 @@ export class PostsService {
     }
 
     const userRole = user?.role;
-    if (!canCreateOrUpdatePost(existingPost.readPermission, userRole)) {
+    if (!canCreateOrUpdatePost(existingPost, userRole)) {
       throw new ForbiddenException(
         'You do not have permission to delete this post.',
       );
@@ -948,24 +898,19 @@ export class PostsService {
 
     const permissionCondition = getPermissionCondition(currentUser);
 
-    // 이전/다음 포스트 조회
+    // 본문을 열 수 있는 이웃만 고르되 숨긴 글은 LIMIT 적용 전에 제외한다.
+    const adjacent = (direction: 'ASC' | 'DESC') =>
+      this.listQuery(currentUser?.role)
+        .andWhere(permissionCondition)
+        .andWhere(`post.id ${direction === 'ASC' ? '>' : '<'} :postId`, {
+          postId,
+        })
+        .orderBy('post.id', direction)
+        .take(1)
+        .getOne();
     const [prevPost, nextPost] = await Promise.all([
-      this.postRepo.findOne({
-        relations: ['series'],
-        where: permissionCondition.map((condition) => ({
-          id: LessThan(postId),
-          ...condition,
-        })),
-        order: { id: 'DESC' },
-      }),
-      this.postRepo.findOne({
-        relations: ['series'],
-        where: permissionCondition.map((condition) => ({
-          id: MoreThan(postId),
-          ...condition,
-        })),
-        order: { id: 'ASC' },
-      }),
+      adjacent('DESC'),
+      adjacent('ASC'),
     ]);
 
     const neighbors = this.listDtos(
@@ -1003,14 +948,17 @@ export class PostsService {
       .where('id = :id', { id: postId })
       .andWhere('"deletedAt" IS NULL')
       .andWhere(visiblePostWhere('post_entity', viewerRole))
-      .returning(['view', 'readPermission', 'postVisibility'])
+      .returning(['view', 'postAccess.views'])
       .execute();
 
     if (!result.affected) throw new NotFoundException('Post not found');
     const row = result.raw[0];
     return {
       id: postId,
-      view: effectiveVisibility(row, viewerRole).views ? row.view : null,
+      // UPDATE의 WHERE에서 listed를 통과했다. RETURNING은 DB의 물리 컬럼명으로 반환한다.
+      view: allowedLevels(viewerRole).includes(row.viewsLevel)
+        ? row.view
+        : null,
     };
   }
 

@@ -9,8 +9,8 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import { RolesEnum } from 'src/users/const/roles.const';
-import type { PostVisibility } from '../util/postVisibility';
+import type { PostAccess } from '../util/postVisibility';
+import { PostAccessColumns } from './post-access.columns';
 import { PostEntity } from './post.entity';
 
 export const EDIT_SOURCES = [
@@ -65,14 +65,11 @@ export class PostRevisionEntity {
   @Column({ type: 'varchar', nullable: true })
   thumbnailUrl: string | null;
 
-  @Column({ type: 'jsonb' })
-  blockAudienceMap: Record<string, number[]>;
+  @Column(() => PostAccessColumns, { prefix: false })
+  postAccess: PostAccess;
 
-  @Column({ type: 'varchar', nullable: true })
-  readPermission: RolesEnum | null;
-
-  @Column({ type: 'jsonb' })
-  postVisibility: PostVisibility;
+  // 블록별 대상은 판본의 관계 테이블에서 불러온다. 미지정과 전체 해제를 구별한다.
+  blockAudienceMap?: Record<string, number[]>;
 
   @Column({ type: 'int', nullable: true })
   categoryId: number | null;
