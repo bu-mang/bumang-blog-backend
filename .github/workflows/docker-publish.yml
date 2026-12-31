@@ -28,10 +28,14 @@ jobs:
           --platform linux/arm64 \
           --file Dockerfile.prod \
           --push \
+          --label org.opencontainers.image.revision=${{ github.sha }} \
+          -t ${{ secrets.DOCKER_USERNAME }}/bumang-blog-backend:${{ github.sha }} \
           -t ${{ secrets.DOCKER_USERNAME }}/bumang-blog-backend:latest \
           .
 
+      # 구버전 서버와 호환되지 않는 DB 전환은 두 이미지를 준비한 뒤 점검 시간에 적용한다.
       - name: Deploy to EC2 via SSH
+        if: ${{ !contains(github.event.head_commit.message, '[build-only]') }}
         uses: appleboy/ssh-action@v0.1.10
         with:
           host: ${{ secrets.EC2_HOST }}
