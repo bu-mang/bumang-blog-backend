@@ -2,7 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { PostEntity } from '../entities/post.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { PostTypeEnum } from '../const/type.const';
-import { postReference } from '../util/postReference';
+import { canReadPost } from '../util/canReadPost';
+import { LOCKED_POST_TITLE } from '../util/postReference';
 
 export class PostListItemResponseDto {
   @ApiProperty({ example: 0 })
@@ -33,7 +34,10 @@ export class PostListItemResponseDto {
   @ApiProperty({ type: Number, nullable: true, example: 1 })
   episode: number | null;
 
-  @ApiProperty()
+  @ApiProperty({
+    description:
+      '본문 열람 권한이 없으면 미리보기 전체를 안내 문구로 대체합니다.',
+  })
   previewText: string;
 
   @ApiProperty()
@@ -110,18 +114,17 @@ export class PostListItemResponseDto {
     viewerRole: RolesEnum | null = null,
   ): PostListItemResponseDto {
     const dto = new PostListItemResponseDto();
+    const readable = canReadPost(post.readPermission, viewerRole);
     dto.id = post.id;
-    dto.title = postReference(post, viewerRole).title;
+    dto.title = readable ? post.title : LOCKED_POST_TITLE;
+    dto.previewText = readable
+      ? post.previewText
+      : '열람 권한이 필요한 글입니다';
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
     dto.seriesId = post.seriesId ?? null;
     dto.seriesCount = post.series?.episodeCount ?? null;
     dto.episode = post.episode ?? null;
-    // 미리보기에 제목이 그대로 반복된 경우도 원제목을 보내지 않는다.
-    dto.previewText =
-      post.title && post.title !== dto.title && post.previewText
-        ? post.previewText.replaceAll(post.title, dto.title)
-        : post.previewText;
     dto.createdAt = post.createdAt;
     dto.contentUpdatedAt = post.contentUpdatedAt ?? null;
     dto.categoryLabel = post.category?.label ?? null;

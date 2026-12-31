@@ -751,7 +751,7 @@ export class PostsService {
       .leftJoin('category.group', 'group')
       .where('post.id != :id', { id: postId }) // 자기 제외
       .andWhere('post.deletedAt IS NULL') // soft-deleted 글 제외
-      // 추천 순위는 유지하고 각 글의 열람 권한에 따라 응답에서 제목만 가린다.
+      // 추천 순위는 유지하고 각 글의 열람 권한에 따라 응답에서 제목과 미리보기를 가린다.
       .select('post.id', 'id')
       .addSelect(
         // 유사도 점수 계산: "타겟 글과 겹치는 태그 수" * 10 + 카테고리 일치 시 5점 + 그룹 일치 시 1점

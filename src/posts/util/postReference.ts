@@ -4,6 +4,8 @@ import { canReadPost } from './canReadPost';
 
 type PostReference = Pick<PostEntity, 'id' | 'title' | 'readPermission'>;
 
+export const LOCKED_POST_TITLE = '잠긴 글';
+
 export const postReferenceSelect = {
   id: true,
   title: true,
@@ -19,7 +21,7 @@ export function postReference(
     id: post.id,
     title: canReadPost(post.readPermission, viewerRole)
       ? post.title
-      : '잠긴 글',
+      : LOCKED_POST_TITLE,
     readPermission: post.readPermission,
   };
 }

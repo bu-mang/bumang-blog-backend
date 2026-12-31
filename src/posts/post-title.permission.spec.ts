@@ -11,20 +11,22 @@ import { CommentsController } from 'src/comments/comments.controller';
 import { CommentsService } from 'src/comments/comments.service';
 import { CommentEntity } from 'src/comments/entities/comment.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
+import { PostListItemResponseDto } from './dto/post-list-item-response.dto';
 import { PostEntity } from './entities/post.entity';
 import { PostsController } from './posts.controller';
 import { PostsService } from './posts.service';
 
-describe('독자 등급별 글 제목', () => {
+describe('독자 등급별 글 제목과 미리보기', () => {
   let app: INestApplication;
   let role: RolesEnum | null;
   const { GUEST, MEMBER, HOST } = RolesEnum;
   const levels = [null, GUEST, MEMBER, HOST];
+  const lockedPreview = '열람 권한이 필요한 글입니다';
   const posts = levels.map((readPermission, id) => ({
     id,
     readPermission,
     title: '제목-' + id,
-    previewText: '요약 제목-' + id + ' / 제목-' + id,
+    previewText: '미리보기-' + id,
     content: '원본 본문',
     tags: [],
     category: { id: 1, group: { id: 1 } },
@@ -104,8 +106,22 @@ describe('독자 등급별 글 제목', () => {
     expect(response.text).not.toContain('제목-3');
   });
 
+  it('원제목과 잠금 문구가 같아도 미리보기는 열람 권한으로만 판정한다', () => {
+    const post = Object.assign(new PostEntity(), {
+      title: '잠긴 글',
+      previewText: '잠긴 글의 원본 요약',
+      readPermission: MEMBER,
+    });
+    expect(PostListItemResponseDto.fromEntity(post, GUEST).previewText).toBe(
+      lockedPreview,
+    );
+    expect(PostListItemResponseDto.fromEntity(post, MEMBER).previewText).toBe(
+      '잠긴 글의 원본 요약',
+    );
+  });
+
   it.each(levels)(
-    '전체·필터·시리즈 목록은 %s의 권한만큼 제목을 반환한다',
+    '전체·필터·시리즈 목록은 %s의 권한만큼 제목과 미리보기를 반환한다',
     async (viewer) => {
       role = viewer;
       for (const path of [
@@ -126,29 +142,33 @@ describe('독자 등급별 글 제목', () => {
             id: index,
             title,
             readPermisson: permission,
-            previewText: '요약 ' + title + ' / ' + title,
+            previewText: visible ? '미리보기-' + index : lockedPreview,
           });
-          if (!visible) expect(res.text).not.toContain('제목-' + index);
+          if (!visible) {
+            expect(res.text).not.toContain('제목-' + index);
+            expect(res.text).not.toContain('미리보기-' + index);
+          }
         });
       }
     },
   );
 
-  it.each([null, HOST, MEMBER])(
+  it.each([null, GUEST, HOST, MEMBER])(
     '연관·인접 글과 중첩 응답도 %s의 권한을 적용한다',
     async (viewer) => {
       role = viewer;
       const server = request(app.getHttpServer());
       const title = viewer === HOST ? '제목-3' : '잠긴 글';
+      const previewText = viewer === HOST ? '미리보기-3' : lockedPreview;
       const ref = { id: 3, title, readPermission: HOST };
       const related = await server.get('/posts/1/related').expect(200);
       expect(related.body).toEqual([
-        expect.objectContaining({ title, score: 5 }),
+        expect.objectContaining({ title, previewText, score: 5 }),
       ]);
       // 인접 글 쿼리에서 권한을 거르더라도 DTO에서 한 번 더 검사한다.
       const adjacent = await server.get('/posts/1/adjacent').expect(200);
-      expect(adjacent.body.previous.title).toBe(title);
-      expect(adjacent.body.next.title).toBe(title);
+      expect(adjacent.body.previous).toMatchObject({ title, previewText });
+      expect(adjacent.body.next).toMatchObject({ title, previewText });
       const categories = await server.get('/categories').expect(200);
       expect(categories.body[0].posts[3]).toEqual(ref);
       const comments = await server.get('/comments/post/3').expect(200);
@@ -156,7 +176,10 @@ describe('독자 등급별 글 제목', () => {
       for (const res of [related, adjacent, categories, comments]) {
         expect(res.headers['cache-control']).toBe('private, no-store');
         expect(res.text).not.toContain('원본 본문');
-        if (viewer !== HOST) expect(res.text).not.toContain('제목-3');
+        if (viewer !== HOST) {
+          expect(res.text).not.toContain('제목-3');
+          expect(res.text).not.toContain('미리보기-3');
+        }
       }
       if (viewer) {
         const created = await server
