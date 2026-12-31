@@ -3,6 +3,23 @@ import { PostEntity } from '../entities/post.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 
 export class UpdatePostResponseDto {
+  @ApiProperty({ description: '현재 발행된 판 번호', example: 1 })
+  currentEdition: number;
+
+  @ApiProperty({
+    description: '현재 수정 이력 번호',
+    example: 1,
+    required: false,
+  })
+  currentRevision?: number;
+
+  @ApiProperty({
+    description: '편집 충돌 확인용 버전',
+    example: 1,
+    required: false,
+  })
+  editVersion?: number;
+
   @ApiProperty()
   id: number;
 
@@ -33,6 +50,9 @@ export class UpdatePostResponseDto {
   static fromEntity(post: PostEntity): UpdatePostResponseDto {
     const dto = new UpdatePostResponseDto();
     dto.id = post.id;
+    dto.currentEdition = post.currentEdition;
+    dto.currentRevision = post.currentRevision;
+    dto.editVersion = post.editVersion;
     dto.categoryId = post.category?.id ?? null;
     dto.title = post.title;
     dto.seriesSlug = post.series?.slug ?? null;

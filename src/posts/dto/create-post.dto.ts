@@ -2,10 +2,14 @@ import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
+  ArrayMaxSize,
+  IsBoolean,
+  IsIn,
   ArrayUnique,
   Matches,
   IsInt,
   Min,
+  Max,
   MaxLength,
   IsEnum,
   IsNumber,
@@ -16,10 +20,76 @@ import {
   ValidateIf,
   ValidateBy,
 } from 'class-validator';
+import { EDIT_SOURCES, EditSource } from '../entities/post-revision.entity';
 import { RolesEnum } from 'src/users/const/roles.const';
 import { isPostVisibility, PostVisibility } from '../util/postVisibility';
 
 export class CreatePostDto {
+  @ApiProperty({
+    required: false,
+    enum: [...EDIT_SOURCES],
+    description: '원고 작성 방식. 직접 작성한 경우에만 manual을 지정한다.',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(EDIT_SOURCES)
+  editSource?: EditSource;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description: '글 작성이나 퇴고에 참여한 에이전트 이름',
+  })
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((item) => (typeof item === 'string' ? item.trim() : item))
+      : value,
+  )
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @Matches(/\S/, { each: true })
+  @MaxLength(50, { each: true })
+  agents?: string[];
+
+  @ApiProperty({
+    required: false,
+    maxLength: 500,
+    description: '비공개 변경 사유. 새 판본에는 필수',
+  })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  changeNote?: string;
+
+  @ApiProperty({
+    required: false,
+    description: '새 판으로 개정. 기존 글에서만 허용',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  newEdition?: boolean;
+
+  @ApiProperty({
+    required: false,
+    description: '현재 글에서 복원해 편집한 수정 이력 ID',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  restoredFromId?: number;
+
+  @ApiProperty({
+    required: false,
+    description: '복원할 원고의 본문과 공개 범위 확인 여부',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  restoreReviewed?: boolean;
+
   @ApiProperty({
     type: String,
     required: false,
@@ -89,10 +159,10 @@ export class CreatePostDto {
   @IsString()
   previewText: string;
 
-  @ApiProperty()
+  @ApiProperty({ type: String, required: false, nullable: true })
   @IsOptional()
   @IsString()
-  thumbnailUrl: string;
+  thumbnailUrl?: string | null;
 
   @ApiProperty()
   @IsNumber()
@@ -141,7 +211,24 @@ export class CreatePostDto {
     description:
       'BlockNote block.id → groupId[] 매핑. 키 없거나 빈 배열이면 공개.',
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsObject()
+  @ValidateBy({
+    name: 'blockAudienceMap',
+    validator: {
+      validate: (value) =>
+        !!value &&
+        typeof value === 'object' &&
+        Object.entries(value).every(
+          ([blockId, ids]) =>
+            blockId.length > 0 &&
+            Array.isArray(ids) &&
+            ids.every(
+              (id) => Number.isInteger(id) && id > 0 && id <= 2147483647,
+            ),
+        ),
+      defaultMessage: () => '블록별 공개 그룹 ID를 확인하세요.',
+    },
+  })
   blockAudienceMap?: Record<string, number[]>;
 }

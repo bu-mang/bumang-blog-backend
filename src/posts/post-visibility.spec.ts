@@ -24,6 +24,10 @@ const custom: PostVisibility = {
 const fixture = () =>
   Object.assign(new PostEntity(), {
     id: 5,
+    currentRevision: 1,
+    currentEdition: 1,
+    editVersion: 1,
+    blockAudienceMap: {},
     readPermission: MEMBER,
     postVisibility: custom,
     title: '원제목',
@@ -169,6 +173,8 @@ describe('글별 노출 설정', () => {
             query: jest.fn(),
             getRepository: () => ({
               findOne: async () => locked,
+              insert: jest.fn(),
+              update: jest.fn(),
               save: async (updated) => Object.assign(locked, updated),
             }),
           }),
@@ -184,11 +190,15 @@ describe('글별 노출 설정', () => {
       null,
     );
     const patch = (dto: UpdatePostDto) =>
-      service.updatePost(post.id, dto, {
-        role: HOST,
-        userId: 1,
-        email: '',
-      });
+      service.updatePost(
+        post.id,
+        { ...dto, editVersion: post.editVersion },
+        {
+          role: HOST,
+          userId: 1,
+          email: '',
+        },
+      );
     await patch({ readPermission: MEMBER });
     expect(post.postVisibility).toEqual(custom);
     await patch({ postVisibility: hidden });

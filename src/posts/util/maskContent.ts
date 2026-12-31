@@ -11,7 +11,7 @@ type Block = {
 };
 
 const LOREM =
-  "춤은 안 췄고? 내 물음에 그녀는 심술궃게 웃더니 고개를 저었다. 너처럼 춤 못 추는 사람 처음 봤어. 나는 춤추는 시늉을 했고 우리는 소리 죽여 웃었다. 웃음을 그쳤을 때 그녀가 입을 열었다. 내가 춤을 추면 사람들이 웃어. 그러면 마음이 아프거든. 어둠 속에서, 하민의 얼굴 위로 고속도로 가로등 빛이 스쳐지나갔다. 그렇게 마음이 아프면 편해지는 게 있었어. 그래서 그랬어. 지금도 하민을 떠올릴 때면 그때의 그 얼굴이 생각난다. 그래서 그랬어, 속삭이듯이 말하던 그 얼굴이. 랄도. 하민이 내 이름을 부르고 잠시 머뭇거렸다. 응? 네 시간이야. 뭐가? 아치디에서 라페스트까지. 하민은 그 말을 하고 나를 빤히 쳐다봤다. 왜 나를 찾아왔니. 나는 뭐라고 대답해야 하는지 알지 못했다. 나조차도 그 이유를 알 수 없었으니까. 연락이 안 되니까 걱정되잖아. 그렇게 말하고 나는 그녀의 시선을 피해 창밖을 바라봤다. 대화가 끊기자 운전사가 엑셀을 밟아 엔진을 가속하는 소리만 들렸다. 이어지다가 끊어지고, 이어지다가 끊어지는 기계의 소리가. 얼마 지나지 않아 우리는 둘 다 잠이 들었다. 내가 하민의 어깨에, 하민이 내 머리에 기댄 채로 잤다. 하민을 향한 나의 마음은 담백한 종류의 것이었다. 하민의 얼굴에서도 나를 향한 여분의 감정은 발견할 수 없었다. 나는 하민에게 그 이상을 기대하지 않았고 하민도 그랬다. 우리 둘 중 누구라도 상대를 사랑했다면 그 사실을 눈치챌 수밖에 없었을 것이라고 그때의 나는 생각했다. 우리 사이에는 그 어떤 긴장도, 설렘도, 실망도, 좌절도, 배타적 소유에 대한 갈망도 존재하지 않았으니까. 내가 그녀를 사랑했다면 그런 식으로 잠들 수는 없었을 것이다. 나는 오래도록 그렇게 생각했다. ";
+  '춤은 안 췄고? 내 물음에 그녀는 심술궃게 웃더니 고개를 저었다. 너처럼 춤 못 추는 사람 처음 봤어. 나는 춤추는 시늉을 했고 우리는 소리 죽여 웃었다. 웃음을 그쳤을 때 그녀가 입을 열었다. 내가 춤을 추면 사람들이 웃어. 그러면 마음이 아프거든. 어둠 속에서, 하민의 얼굴 위로 고속도로 가로등 빛이 스쳐지나갔다. 그렇게 마음이 아프면 편해지는 게 있었어. 그래서 그랬어. 지금도 하민을 떠올릴 때면 그때의 그 얼굴이 생각난다. 그래서 그랬어, 속삭이듯이 말하던 그 얼굴이. 랄도. 하민이 내 이름을 부르고 잠시 머뭇거렸다. 응? 네 시간이야. 뭐가? 아치디에서 라페스트까지. 하민은 그 말을 하고 나를 빤히 쳐다봤다. 왜 나를 찾아왔니. 나는 뭐라고 대답해야 하는지 알지 못했다. 나조차도 그 이유를 알 수 없었으니까. 연락이 안 되니까 걱정되잖아. 그렇게 말하고 나는 그녀의 시선을 피해 창밖을 바라봤다. 대화가 끊기자 운전사가 엑셀을 밟아 엔진을 가속하는 소리만 들렸다. 이어지다가 끊어지고, 이어지다가 끊어지는 기계의 소리가. 얼마 지나지 않아 우리는 둘 다 잠이 들었다. 내가 하민의 어깨에, 하민이 내 머리에 기댄 채로 잤다. 하민을 향한 나의 마음은 담백한 종류의 것이었다. 하민의 얼굴에서도 나를 향한 여분의 감정은 발견할 수 없었다. 나는 하민에게 그 이상을 기대하지 않았고 하민도 그랬다. 우리 둘 중 누구라도 상대를 사랑했다면 그 사실을 눈치챌 수밖에 없었을 것이라고 그때의 나는 생각했다. 우리 사이에는 그 어떤 긴장도, 설렘도, 실망도, 좌절도, 배타적 소유에 대한 갈망도 존재하지 않았으니까. 내가 그녀를 사랑했다면 그런 식으로 잠들 수는 없었을 것이다. 나는 오래도록 그렇게 생각했다. ';
 
 const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'file']);
 
@@ -73,31 +73,29 @@ function readMaskedStyle(obj: Record<string, unknown>): unknown {
  * visible 블록의 인라인 content에서 styles.masked 구간을 viewer 권한 기준으로 처리.
  * - 권한 있음(그룹 교집합/빈 그룹): masked 스타일 제거 → 원문 노출.
  * - 권한 없음: text를 더미로 치환하고 masked 스타일 유지 → 프론트가 블러.
- * link 노드는 안쪽 content로 재귀.
+ * 링크와 표의 행·셀도 동일하게 검사한다.
  */
-function maskInlineRuns(content: unknown, viewer: Set<number>): unknown {
-  if (!Array.isArray(content)) return content;
-  return content.map((node) => {
-    if (!node || typeof node !== 'object') return node;
-    const obj = node as Record<string, unknown>;
-    if (obj['type'] === 'link') {
-      return { ...obj, content: maskInlineRuns(obj['content'], viewer) };
+function maskInlineRuns(node: unknown, viewer: Set<number>): unknown {
+  if (Array.isArray(node))
+    return node.map((item) => maskInlineRuns(item, viewer));
+  if (!node || typeof node !== 'object') return node;
+  const obj = node as Record<string, unknown>;
+  if (obj['type'] === 'text') {
+    const required = parseMaskGroups(readMaskedStyle(obj));
+    if (required === null) return node;
+    if (!required.length || intersects(viewer, required)) {
+      const styles = { ...(obj['styles'] as Record<string, unknown>) };
+      delete styles.masked;
+      return { ...obj, styles };
     }
-    if (obj['type'] === 'text') {
-      const required = parseMaskGroups(readMaskedStyle(obj));
-      if (required === null) return node; // 마스크 없음
-      const authorized =
-        required.length === 0 || intersects(viewer, required);
-      if (authorized) {
-        const styles = { ...(obj['styles'] as Record<string, unknown>) };
-        delete styles.masked;
-        return { ...obj, styles };
-      }
-      const text = typeof obj['text'] === 'string' ? obj['text'] : '';
-      return { ...obj, text: makeFiller(text.length, hashStr(text)) };
-    }
-    return node;
-  });
+    const text = typeof obj['text'] === 'string' ? obj['text'] : '';
+    return { ...obj, text: makeFiller(text.length, hashStr(text)) };
+  }
+  const result = { ...obj };
+  for (const key of ['content', 'rows', 'cells']) {
+    if (key in obj) result[key] = maskInlineRuns(obj[key], viewer);
+  }
+  return result;
 }
 
 /**
@@ -112,11 +110,7 @@ function deepMaskText(node: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(obj)) {
       const v = obj[key];
-      if (
-        key === 'text' &&
-        typeof v === 'string' &&
-        obj['type'] === 'text'
-      ) {
+      if (key === 'text' && typeof v === 'string' && obj['type'] === 'text') {
         out[key] = makeFiller(v.length, hashStr(v));
       } else if (
         key === 'href' &&
@@ -171,9 +165,7 @@ function processBlock(
 ): { masked: Block } {
   const required = resolveRequired(block, blockAudienceMap);
   const visible =
-    !required ||
-    required.length === 0 ||
-    intersects(viewerGroupIds, required);
+    !required || required.length === 0 || intersects(viewerGroupIds, required);
 
   if (visible) {
     // 블록은 보이지만, 안의 인라인 masked 구간은 뷰어 권한 기준으로 처리.
@@ -246,7 +238,9 @@ function collectInlineGroups(node: unknown, acc: Set<number>): void {
       const g = parseMaskGroups(readMaskedStyle(obj));
       if (g) g.forEach((id) => acc.add(id));
     }
-    if ('content' in obj) collectInlineGroups(obj['content'], acc);
+    for (const key of ['content', 'rows', 'cells']) {
+      if (key in obj) collectInlineGroups(obj[key], acc);
+    }
   }
 }
 
@@ -256,6 +250,7 @@ function collectInlineGroups(node: unknown, acc: Set<number>): void {
  */
 export function extractInlineAudience(
   contentJson: string,
+  blockIds?: Set<string>,
 ): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   if (!contentJson) return out;
@@ -268,12 +263,14 @@ export function extractInlineAudience(
   if (!Array.isArray(parsed)) return out;
 
   const walk = (block: Block): void => {
+    if (!block || typeof block !== 'object') return;
     if (block.id) {
+      blockIds?.add(block.id);
       const acc = new Set<number>();
       collectInlineGroups(block.content, acc);
       if (acc.size > 0) out[block.id] = [...acc];
     }
-    block.children?.forEach(walk);
+    if (Array.isArray(block.children)) block.children.forEach(walk);
   };
   (parsed as Block[]).forEach(walk);
   return out;

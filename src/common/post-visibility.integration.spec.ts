@@ -235,7 +235,10 @@ pgTest(
       ).toBe(1);
       await feed.updatePost(
         custom.id,
-        { postVisibility: normalizePostVisibility(HOST) },
+        {
+          editVersion: custom.editVersion,
+          postVisibility: normalizePostVisibility(HOST),
+        },
         writer,
       );
       expect(

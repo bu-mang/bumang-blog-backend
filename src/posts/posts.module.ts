@@ -1,6 +1,9 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { PostsService } from './posts.service';
 import { PostsController } from './posts.controller';
+import { RevisionsController } from './revisions.controller';
+import { RevisionsService } from './revisions.service';
+import { PostRevisionEntity } from './entities/post-revision.entity';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PostEntity } from './entities/post.entity';
 import { UserEntity } from 'src/users/entities/user.entity';
@@ -16,6 +19,7 @@ import { AuditModule } from 'src/audit/audit.module';
   imports: [
     TypeOrmModule.forFeature([
       PostEntity,
+      PostRevisionEntity,
       UserEntity,
       TagsEntity,
       CategoryEntity,
@@ -27,8 +31,8 @@ import { AuditModule } from 'src/audit/audit.module';
     // AuditModule → AuthModule → PostsModule로 도는 순환을 forwardRef로 해소.
     forwardRef(() => AuditModule),
   ],
-  controllers: [PostsController],
-  providers: [PostsService],
+  controllers: [PostsController, RevisionsController],
+  providers: [PostsService, RevisionsService],
   exports: [PostsService],
 })
 export class PostsModule {}

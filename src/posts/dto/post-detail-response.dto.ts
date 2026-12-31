@@ -40,6 +40,23 @@ export class TagSimplifiedResponse {
 }
 
 export class PostDetailResponseDto {
+  @ApiProperty({ description: '현재 발행된 판 번호', example: 1 })
+  currentEdition: number;
+
+  @ApiProperty({
+    description: '현재 수정 이력 번호',
+    example: 1,
+    required: false,
+  })
+  currentRevision?: number;
+
+  @ApiProperty({
+    description: '편집 충돌 확인용 버전',
+    example: 1,
+    required: false,
+  })
+  editVersion?: number;
+
   @ApiProperty()
   id: number;
 
@@ -147,6 +164,7 @@ export class PostDetailResponseDto {
   ): PostDetailResponseDto {
     const dto = new PostDetailResponseDto();
     dto.id = post.id;
+    dto.currentEdition = post.currentEdition;
     dto.title = post.title;
     dto.seriesSlug = post.series?.slug ?? null;
     dto.seriesTitle = post.series?.title ?? null;
@@ -162,6 +180,8 @@ export class PostDetailResponseDto {
     dto.authorNickname = post.author?.nickname ?? 'unknown';
     dto.readPermission = post.readPermission;
     if (overrides?.includeBlockAudienceMap) {
+      dto.currentRevision = post.currentRevision;
+      dto.editVersion = post.editVersion;
       dto.blockAudienceMap = post.blockAudienceMap ?? {};
       dto.postVisibility = normalizePostVisibility(
         post.readPermission,

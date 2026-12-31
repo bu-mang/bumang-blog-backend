@@ -8,11 +8,17 @@ import {
 import { Repository } from 'typeorm';
 import { isDeepStrictEqual } from 'node:util';
 import { RolesEnum } from 'src/users/const/roles.const';
-import { CreatePostDto } from './dto/create-post.dto';
+import { UpdatePostDto } from './dto/update-post.dto';
+import { PostRevisionEntity } from './entities/post-revision.entity';
+import {
+  appendRevision,
+  assertEditVersion,
+  preparePublication,
+} from './post-publication';
 import { PostEntity } from './entities/post.entity';
 
 type SeriesInput = Pick<
-  CreatePostDto,
+  UpdatePostDto,
   'seriesTitle' | 'seriesSlug' | 'seriesOrder' | 'seriesBaseOrder'
 >;
 
@@ -45,10 +51,11 @@ export function checkOrder(input: SeriesInput, current: number[], id: number) {
 export async function saveWithSeries(
   repo: Repository<PostEntity>,
   post: PostEntity,
-  input: SeriesInput,
+  input: UpdatePostDto,
   role: RolesEnum,
   deleting = false,
   originalAccess?: Pick<PostEntity, 'readPermission' | 'postVisibility'>,
+  editorId?: number,
 ) {
   const { seriesSlug, seriesOrder, seriesBaseOrder, seriesTitle } = input;
   if (
@@ -67,29 +74,26 @@ export async function saveWithSeries(
     throw new BadRequestException('시리즈를 선택하세요.');
   if (seriesSlug != null && role !== RolesEnum.HOST)
     throw new ForbiddenException();
-  if (!post.id && seriesSlug == null) {
-    await repo.save(post);
-    return;
-  }
-
   await repo.manager.transaction(async (manager) => {
     // 빈 시리즈에 대한 동시 삽입과 서로 다른 시리즈 사이 이동을 함께 직렬화한다.
-    await manager.query('SELECT pg_advisory_xact_lock(7673201)');
+    if (deleting || seriesSlug !== undefined)
+      await manager.query('SELECT pg_advisory_xact_lock(7673201)');
     const tx = manager.getRepository(PostEntity);
     const key = post.id ?? 0;
+    let current: PostEntity | null = null;
     if (key) {
-      const current = await tx.findOne({
+      current = await tx.findOne({
         where: { id: key },
-        select: {
-          id: true,
-          seriesId: true,
-          episode: true,
-          readPermission: true,
-          postVisibility: true,
-        },
         lock: { mode: 'pessimistic_write' },
       });
       if (!current) throw new NotFoundException();
+      // 잠금 대기 중 발생한 변경을 확인하고 조회수와 좋아요는 최신 값을 유지한다.
+      assertEditVersion(
+        input.editVersion ?? post.editVersion,
+        current.editVersion,
+      );
+      post.view = current.view;
+      post.likes = current.likes;
       // 수정 권한 검사 이후 비공개로 전환된 글을 이전 설정으로 덮어쓰지 않는다.
       if (
         originalAccess &&
@@ -112,9 +116,13 @@ export async function saveWithSeries(
       post.episode = current.episode;
     }
 
+    const record =
+      !deleting &&
+      (await preparePublication(manager, current, post, input, role));
     const previous = post.seriesId;
     if (!deleting && seriesSlug === undefined) {
       await tx.save(post);
+      if (record) await appendRevision(manager, post, input, editorId);
       post.series = previous
         ? await manager.findOneByOrFail(SeriesEntity, { id: previous })
         : null;
@@ -144,6 +152,9 @@ export async function saveWithSeries(
       );
     }
     if (deleting) {
+      await manager
+        .getRepository(PostRevisionEntity)
+        .update({ postId: key, isPublic: true }, { isPublic: false });
       await tx.update(key, { seriesId: null, episode: null });
       await tx.softRemove(post);
       return;
@@ -182,5 +193,6 @@ export async function saveWithSeries(
         seriesId: post.seriesId,
         episode: post.episode,
       });
+    if (record) await appendRevision(manager, post, input, editorId);
   });
 }

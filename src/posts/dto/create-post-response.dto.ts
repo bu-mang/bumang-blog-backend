@@ -6,6 +6,23 @@ import { NotFoundException } from '@nestjs/common';
 import { effectiveVisibility } from '../util/postVisibility';
 
 export class CreatePostResponseDto {
+  @ApiProperty({ description: '현재 발행된 판 번호', example: 1 })
+  currentEdition: number;
+
+  @ApiProperty({
+    description: '현재 수정 이력 번호',
+    example: 1,
+    required: false,
+  })
+  currentRevision?: number;
+
+  @ApiProperty({
+    description: '편집 충돌 확인용 버전',
+    example: 1,
+    required: false,
+  })
+  editVersion?: number;
+
   @ApiProperty()
   id: number;
 
@@ -43,6 +60,9 @@ export class CreatePostResponseDto {
     const ref = postReference(post, viewerRole);
     if (!ref) throw new NotFoundException('Post not found');
     dto.id = post.id;
+    dto.currentEdition = post.currentEdition;
+    dto.currentRevision = post.currentRevision;
+    dto.editVersion = post.editVersion;
     dto.categoryId = effectiveVisibility(post, viewerRole).category
       ? (post.category?.id ?? null)
       : null;

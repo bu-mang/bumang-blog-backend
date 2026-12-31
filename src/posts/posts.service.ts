@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { saveWithSeries } from './post-series';
+import { assertEditVersion } from './post-publication';
 import {
   In,
   LessThan,
@@ -435,10 +436,6 @@ export class PostsService {
     }
 
     const normalizedBlockAudience = blockAudienceMap ?? {};
-    const allGroupIds = collectGroupIds(normalizedBlockAudience);
-    if (allGroupIds.length > 0) {
-      await this.userGroupsService.assertGroupsExist(allGroupIds);
-    }
 
     const post = this.postRepo.create({
       title,
@@ -460,7 +457,15 @@ export class PostsService {
     });
 
     try {
-      await saveWithSeries(this.postRepo, post, createPostDto, user.role);
+      await saveWithSeries(
+        this.postRepo,
+        post,
+        createPostDto,
+        user.role,
+        false,
+        undefined,
+        authorId,
+      );
     } catch (err) {
       // 동시에 같은 멱등 키로 들어온 요청이 unique 제약(23505)에 걸린 경우 → 기존 글 반환
       if (
@@ -668,7 +673,13 @@ export class PostsService {
     // 아이디로 조회
     const existingPost = await this.postRepo.findOne({
       where: { id },
-      relations: ['series', 'category', 'comments', 'tags', 'category.group'],
+      relations: [
+        'series',
+        'category',
+        'tags',
+        'category.group',
+        ...(dto.restoredFromId ? ['author'] : []),
+      ],
     });
 
     if (
@@ -697,6 +708,11 @@ export class PostsService {
       );
     }
 
+    if (dto.restoredFromId && existingPost.author?.id !== currentUser.userId)
+      throw new ForbiddenException(
+        '작성자만 자신의 수정 이력을 복원할 수 있습니다.',
+      );
+    assertEditVersion(dto.editVersion, existingPost.editVersion);
     // 노출 설정만 수정하는 경우 생략된 본문, 분류, 태그는 보존한다.
     if (title !== undefined) {
       if (typeof title !== 'string' || !title)
@@ -782,15 +798,11 @@ export class PostsService {
     }
     existingPost.postVisibility = visibility;
 
-    if (typeof thumbnailUrl === 'string') {
+    if (typeof thumbnailUrl === 'string' || thumbnailUrl === null) {
       existingPost.thumbnailUrl = thumbnailUrl;
     }
 
     if (blockAudienceMap !== undefined) {
-      const allGroupIds = collectGroupIds(blockAudienceMap);
-      if (allGroupIds.length > 0) {
-        await this.userGroupsService.assertGroupsExist(allGroupIds);
-      }
       existingPost.blockAudienceMap = blockAudienceMap;
     }
 
@@ -801,6 +813,7 @@ export class PostsService {
       currentUser.role,
       false,
       originalAccess,
+      currentUser.userId,
     );
 
     return UpdatePostResponseDto.fromEntity(existingPost);

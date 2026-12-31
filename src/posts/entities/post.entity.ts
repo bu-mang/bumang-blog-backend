@@ -23,6 +23,10 @@ import {
 import { PostTypeEnum } from '../const/type.const';
 
 @Entity()
+@Check(
+  'CHK_post_revision_numbers',
+  '"currentRevision" >= "currentEdition" AND "currentEdition" > 0 AND "editVersion" > 0',
+)
 @Unique('UQ_post_series_episode', ['seriesId', 'episode'], {
   deferrable: 'INITIALLY DEFERRED',
 })
@@ -35,6 +39,16 @@ import { PostTypeEnum } from '../const/type.const';
 export class PostEntity {
   @PrimaryGeneratedColumn()
   id: number;
+
+  @Column({ default: 1 })
+  currentRevision: number;
+
+  @Column({ default: 1 })
+  currentEdition: number;
+
+  // 조회수나 좋아요와 독립적으로 편집할 때만 증가한다.
+  @Column({ default: 1 })
+  editVersion: number;
 
   @Column()
   title: string;
