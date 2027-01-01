@@ -12,6 +12,7 @@ import { AppDataSource } from './data-source';
 import { TasksModule } from './tasks/tasks.module';
 import { UserGroupsModule } from './user-groups/user-groups.module';
 import { AuditModule } from './audit/audit.module';
+import { AppearanceModule } from './appearance/appearance.module';
 
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule } from '@nestjs/config';
@@ -58,6 +59,7 @@ import { LoggingInterceptor } from './interceptors/logging.interceptor';
     TasksModule,
     UserGroupsModule,
     AuditModule,
+    AppearanceModule,
     AppLoggerModule,
     // MetricsModule,
   ],
