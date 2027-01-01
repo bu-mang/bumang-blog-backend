@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { DRAFT_STATUSES, DraftStatus } from '../const/draft-status.const';
 import { PostEntity } from '../entities/post.entity';
 import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
@@ -15,6 +16,13 @@ import { LOCKED_POST_TITLE, visiblePreview } from '../util/postReference';
 export class PostListItemResponseDto {
   @ApiProperty({ example: 0 })
   id: number;
+
+  @ApiProperty({
+    enum: DRAFT_STATUSES,
+    nullable: true,
+    description: '작성자가 선택한 글 배지',
+  })
+  draftStatus: DraftStatus | null;
 
   @ApiProperty({
     example: '프로젝트 후기',
@@ -140,6 +148,7 @@ export class PostListItemResponseDto {
     const category = visible.category ? post.category : null;
     dto.visibility = visible;
     dto.id = post.id;
+    dto.draftStatus = visible.listed ? (post.draftStatus ?? null) : null;
     dto.title = visible.title ? post.title : LOCKED_POST_TITLE;
     dto.previewText = visiblePreview(post, visible);
     dto.seriesSlug = post.series?.slug ?? null;

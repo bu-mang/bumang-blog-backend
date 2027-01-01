@@ -21,8 +21,13 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { PostTypeEnum } from '../const/type.const';
+import type { DraftStatus } from '../const/draft-status.const';
 
 @Entity()
+@Check(
+  'CHK_post_draft_status',
+  `"draftStatus" IN ('DRAFT','READY','PUBLISHED')`,
+)
 @Check(
   'CHK_post_revision_numbers',
   '"currentRevision" >= "currentEdition" AND "currentEdition" > 0 AND "editVersion" > 0',
@@ -52,6 +57,9 @@ export class PostEntity {
 
   @Column()
   title: string;
+
+  @Column({ type: 'varchar', nullable: true })
+  draftStatus: DraftStatus | null;
 
   @Column({ type: 'integer', nullable: true })
   seriesId: number | null;

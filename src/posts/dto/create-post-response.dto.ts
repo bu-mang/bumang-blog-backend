@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { DRAFT_STATUSES, DraftStatus } from '../const/draft-status.const';
 import { PostEntity } from '../entities/post.entity';
 import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
@@ -31,6 +32,13 @@ export class CreatePostResponseDto {
 
   @ApiProperty()
   id: number;
+
+  @ApiProperty({
+    enum: DRAFT_STATUSES,
+    nullable: true,
+    description: '작성자가 선택한 글 배지',
+  })
+  draftStatus: DraftStatus | null;
 
   @ApiProperty()
   categoryId: number;
@@ -73,6 +81,7 @@ export class CreatePostResponseDto {
     const ref = postReference(post, viewerRole);
     if (!ref) throw new NotFoundException('Post not found');
     dto.id = post.id;
+    dto.draftStatus = post.draftStatus ?? null;
     dto.currentEdition = post.currentEdition;
     dto.currentRevision = post.currentRevision;
     dto.editVersion = post.editVersion;

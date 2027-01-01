@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { DRAFT_STATUSES, DraftStatus } from '../const/draft-status.const';
 import { PostEntity } from '../entities/post.entity';
 import { legacyReadPermission } from '../util/postAccessInput';
 import { RolesEnum } from 'src/users/const/roles.const';
@@ -46,6 +47,13 @@ export class TagSimplifiedResponse {
 }
 
 export class PostDetailResponseDto {
+  @ApiProperty({
+    enum: DRAFT_STATUSES,
+    nullable: true,
+    description: '작성자가 선택한 글 배지',
+  })
+  draftStatus: DraftStatus | null;
+
   @ApiProperty({ description: '현재 발행된 판 번호', example: 1 })
   currentEdition: number;
 
@@ -189,6 +197,7 @@ export class PostDetailResponseDto {
     dto.visibility = visible;
     dto.publicVisibility = effectiveVisibility(post);
     dto.id = post.id;
+    dto.draftStatus = visible.listed ? (post.draftStatus ?? null) : null;
     dto.currentEdition = post.currentEdition;
     dto.title = visible.title ? post.title : LOCKED_POST_TITLE;
     dto.seriesSlug = post.series?.slug ?? null;

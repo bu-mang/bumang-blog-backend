@@ -28,8 +28,20 @@ import {
   PostAccess,
 } from '../util/postVisibility';
 import { isLegacyVisibility, LegacyVisibility } from '../util/postAccessInput';
+import { DRAFT_STATUSES, DraftStatus } from '../const/draft-status.const';
 
 export class CreatePostDto {
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    enum: DRAFT_STATUSES,
+    description:
+      '글에 표시할 배지. 생략 시 유지하고 null로 지웁니다. 발행이나 읽기 권한과 무관합니다.',
+  })
+  @IsOptional()
+  @IsIn(DRAFT_STATUSES)
+  draftStatus?: DraftStatus | null;
+
   @ApiProperty({
     required: false,
     enum: [...EDIT_SOURCES],

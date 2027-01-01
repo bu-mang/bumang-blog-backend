@@ -57,6 +57,7 @@ export async function saveWithSeries(
   deleting = false,
   originalAccess?: Pick<PostEntity, 'postAccess'>,
   editorId?: number,
+  authorOnly = false,
 ) {
   const { seriesSlug, seriesOrder, seriesBaseOrder, seriesTitle } = input;
   if (
@@ -83,10 +84,20 @@ export async function saveWithSeries(
     const key = post.id ?? 0;
     let current: PostEntity | null = null;
     if (key) {
-      current = await tx.findOne({
-        where: { id: key },
-        lock: { mode: 'pessimistic_write' },
-      });
+      // 원고를 통한 개정은 host도 작성자만 가능하다. 잠금을 얻을 때 다시 확인한다.
+      current = authorOnly
+        ? await tx
+            .createQueryBuilder('p')
+            .where('p.id = :key AND p."authorId" = :editorId', {
+              key,
+              editorId,
+            })
+            .setLock('pessimistic_write')
+            .getOne()
+        : await tx.findOne({
+            where: { id: key },
+            lock: { mode: 'pessimistic_write' },
+          });
       if (!current) throw new NotFoundException();
       // 잠금 대기 중 발생한 변경을 확인하고 조회수와 좋아요는 최신 값을 유지한다.
       assertEditVersion(

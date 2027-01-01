@@ -9,7 +9,13 @@ import { resolvePostAccess } from './util/postAccessInput';
 import { loadCurrentAudience } from './revision-audience';
 import { saveWithSeries } from './post-series';
 import { assertEditVersion } from './post-publication';
-import { In, QueryFailedError, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  EntityManager,
+  In,
+  QueryFailedError,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { PostEntity } from './entities/post.entity';
 import { InjectRepository } from '@nestjs/typeorm';
 import { CreatePostDto } from './dto/create-post.dto';
@@ -171,6 +177,7 @@ export class PostsService {
       .select([
         'post.id',
         'post.title',
+        'post.draftStatus',
         'post.seriesId',
         'post.episode',
         'post.previewText',
@@ -336,12 +343,19 @@ export class PostsService {
   async createPost(
     createPostDto: CreatePostDto,
     user: CurrentUserDto | null,
+    draftTx?: EntityManager,
   ): Promise<CreatePostResponseDto> {
     if (!user) {
       throw new UnauthorizedException('Login is required.');
     }
 
     const authorId = user.userId;
+    // 원고 발행은 글·이력·연재·발행 완료 표시를 같은 연결에서 커밋한다.
+    const postRepo = draftTx?.getRepository(PostEntity) ?? this.postRepo;
+    const userRepo = draftTx?.getRepository(UserEntity) ?? this.userRepo;
+    const categoryRepo =
+      draftTx?.getRepository(CategoryEntity) ?? this.categoryRepo;
+    const tagRepo = draftTx?.getRepository(TagsEntity) ?? this.tagRepo;
     const {
       clientRequestId,
       title,
@@ -365,7 +379,7 @@ export class PostsService {
       }
     }
 
-    const existingAuthor = await this.userRepo.findOne({
+    const existingAuthor = await userRepo.findOne({
       where: { id: authorId },
     });
 
@@ -387,7 +401,7 @@ export class PostsService {
       );
     }
 
-    const existingCategory = await this.categoryRepo.findOne({
+    const existingCategory = await categoryRepo.findOne({
       where: { id: categoryId },
       relations: ['group'],
     });
@@ -404,7 +418,7 @@ export class PostsService {
       // 순회가 끝난 다음에 Promise.all(...)이 resolve or reject를 시작..
       // 그러므로 순회 중에 Promise<TagEntity>가 반환되면 에러나는거 아닌가? 생각할 필요 x
       const tags = await Promise.all(
-        tagIds.map((id) => this.tagRepo.findOne({ where: { id } })),
+        tagIds.map((id) => tagRepo.findOne({ where: { id } })),
       );
 
       // 타입만 확정시킴
@@ -416,8 +430,9 @@ export class PostsService {
       }
     }
 
-    const post = this.postRepo.create({
+    const post = postRepo.create({
       title,
+      draftStatus: createPostDto.draftStatus ?? null,
       content,
       previewText,
       postAccess,
@@ -433,7 +448,7 @@ export class PostsService {
 
     try {
       await saveWithSeries(
-        this.postRepo,
+        postRepo,
         post,
         createPostDto,
         user.role,
@@ -636,7 +651,12 @@ export class PostsService {
     id: number,
     dto: UpdatePostDto,
     currentUser: CurrentUserDto,
+    draftTx?: EntityManager,
   ): Promise<UpdatePostResponseDto> {
+    const postRepo = draftTx?.getRepository(PostEntity) ?? this.postRepo;
+    const categoryRepo =
+      draftTx?.getRepository(CategoryEntity) ?? this.categoryRepo;
+    const tagRepo = draftTx?.getRepository(TagsEntity) ?? this.tagRepo;
     const {
       title,
       content,
@@ -648,8 +668,8 @@ export class PostsService {
     } = dto;
 
     // 아이디로 조회
-    const existingPost = await this.postRepo.findOne({
-      where: { id },
+    const existingPost = await postRepo.findOne({
+      where: draftTx ? { id, author: { id: currentUser.userId } } : { id },
       relations: [
         'series',
         'category',
@@ -690,6 +710,8 @@ export class PostsService {
         '작성자만 자신의 수정 이력을 복원할 수 있습니다.',
       );
     assertEditVersion(dto.editVersion, existingPost.editVersion);
+    if (dto.draftStatus !== undefined)
+      existingPost.draftStatus = dto.draftStatus;
     // 노출 설정만 수정하는 경우 생략된 본문, 분류, 태그는 보존한다.
     if (title !== undefined) {
       if (typeof title !== 'string' || !title)
@@ -709,7 +731,7 @@ export class PostsService {
     if (categoryId !== undefined) {
       if (categoryId === null)
         throw new BadRequestException('Invalid Category');
-      const category = await this.categoryRepo.findOne({
+      const category = await categoryRepo.findOne({
         where: { id: categoryId },
         relations: ['group'],
       });
@@ -726,7 +748,7 @@ export class PostsService {
       // 순회가 끝난 다음에 Promise.all(...)이 resolve or reject를 시작..
       // 그러므로 순회 중에 Promise<TagEntity>가 반환되면 에러나는거 아닌가? 생각할 필요 x
       const tags = await Promise.all(
-        tagIds.map((id) => this.tagRepo.findOne({ where: { id } })),
+        tagIds.map((id) => tagRepo.findOne({ where: { id } })),
       );
 
       // 타입만 확정시킴
@@ -757,13 +779,14 @@ export class PostsService {
     existingPost.blockAudienceMap = blockAudienceMap;
 
     await saveWithSeries(
-      this.postRepo,
+      postRepo,
       existingPost,
       dto,
       currentUser.role,
       false,
       originalAccess,
       currentUser.userId,
+      !!draftTx,
     );
 
     return UpdatePostResponseDto.fromEntity(existingPost);
