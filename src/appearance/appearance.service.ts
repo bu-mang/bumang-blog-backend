@@ -9,8 +9,9 @@ const APPEARANCE_ID = 1;
 function publicAppearance({
   badgeStyle,
   badgePosition,
-}: AppearanceDto['blog']['postCard']): AppearanceDto {
-  return { blog: { postCard: { badgeStyle, badgePosition } } };
+  seriesLayout,
+}: Required<AppearanceDto['blog']['postCard']>): AppearanceDto {
+  return { blog: { postCard: { badgeStyle, badgePosition, seriesLayout } } };
 }
 
 @Injectable()
@@ -23,15 +24,21 @@ export class AppearanceService {
   async get(): Promise<AppearanceDto> {
     const row = await this.repository.findOneBy({ id: APPEARANCE_ID });
     return publicAppearance(
-      row ?? { badgeStyle: 'NOTCH', badgePosition: 'TOP_RIGHT' },
+      row ?? {
+        badgeStyle: 'NOTCH',
+        badgePosition: 'TOP_RIGHT',
+        seriesLayout: 'inline',
+      },
     );
   }
 
   async update(input: AppearanceDto): Promise<AppearanceDto> {
-    const { badgeStyle, badgePosition } = input.blog.postCard;
-    const row = { id: APPEARANCE_ID, badgeStyle, badgePosition };
-    // 한 문장으로 두 값을 함께 바꾸고, 뒤따른 요청의 값이 섞이지 않게 재조회하지 않는다.
-    await this.repository.upsert(row, ['id']);
-    return publicAppearance(row);
+    // 구버전이 생략한 열은 ON CONFLICT의 갱신 대상에서 빠진다.
+    // 기본값이 있는 세 열은 PostgreSQL RETURNING으로 받아 재조회 경합을 피한다.
+    const result = await this.repository.upsert(
+      { id: APPEARANCE_ID, ...input.blog.postCard },
+      ['id'],
+    );
+    return publicAppearance(result.raw[0]);
   }
 }

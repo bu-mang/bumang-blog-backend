@@ -4,6 +4,8 @@ import {
   BADGE_STYLES,
   BadgePosition,
   BadgeStyle,
+  SERIES_LAYOUTS,
+  SeriesLayout,
 } from '../const/badge.const';
 
 @Entity('appearance')
@@ -15,6 +17,10 @@ import {
 @Check(
   'CHK_appearance_position',
   `"badgePosition" IN ('${BADGE_POSITIONS.join("','")}')`,
+)
+@Check(
+  'CHK_appearance_series_layout',
+  `"seriesLayout" IN ('${SERIES_LAYOUTS.join("','")}')`,
 )
 export class AppearanceEntity {
   @PrimaryColumn({
@@ -28,4 +34,7 @@ export class AppearanceEntity {
 
   @Column({ type: 'varchar', default: 'TOP_RIGHT' })
   badgePosition: BadgePosition;
+
+  @Column({ type: 'varchar', default: 'inline' })
+  seriesLayout: SeriesLayout;
 }

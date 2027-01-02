@@ -42,7 +42,9 @@ export class AppearanceController {
   update(@Body() body: unknown) {
     // 전역 파이프가 DTO에 없는 키를 지우기 전에 원본의 중첩 키까지 검사한다.
     if (!isAppearance(body))
-      throw new BadRequestException('글 카드 배지 모양과 위치를 확인하세요.');
+      throw new BadRequestException(
+        '글 카드 배지와 시리즈 펼침 설정을 확인하세요.',
+      );
     return this.service.update(body);
   }
 }

@@ -7,6 +7,8 @@ export const BADGE_POSITIONS = [
   'BOTTOM_CENTER',
   'BOTTOM_RIGHT',
 ] as const;
+export const SERIES_LAYOUTS = ['inline', 'accordion'] as const;
 
 export type BadgeStyle = (typeof BADGE_STYLES)[number];
 export type BadgePosition = (typeof BADGE_POSITIONS)[number];
+export type SeriesLayout = (typeof SERIES_LAYOUTS)[number];

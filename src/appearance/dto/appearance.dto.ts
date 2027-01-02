@@ -1,9 +1,11 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   BADGE_POSITIONS,
   BADGE_STYLES,
   BadgePosition,
   BadgeStyle,
+  SERIES_LAYOUTS,
+  SeriesLayout,
 } from '../const/badge.const';
 
 class PostCardAppearanceDto {
@@ -20,6 +22,14 @@ class PostCardAppearanceDto {
     example: 'TOP_RIGHT',
   })
   badgePosition: BadgePosition;
+
+  @ApiPropertyOptional({
+    description:
+      '시리즈 펼침 방식. PATCH에서 생략하면 저장된 값을 유지하며 응답에는 항상 포함됩니다.',
+    enum: [...SERIES_LAYOUTS],
+    example: 'inline',
+  })
+  seriesLayout?: SeriesLayout;
 }
 
 class BlogAppearanceDto {
@@ -50,7 +60,9 @@ export function isAppearance(value: unknown): value is AppearanceDto {
     return false;
   const card = value.blog.postCard;
   return (
-    hasExactKeys(card, 'badgeStyle', 'badgePosition') &&
+    (hasExactKeys(card, 'badgeStyle', 'badgePosition') ||
+      (hasExactKeys(card, 'badgeStyle', 'badgePosition', 'seriesLayout') &&
+        SERIES_LAYOUTS.some((layout) => layout === card.seriesLayout))) &&
     BADGE_STYLES.some((style) => style === card.badgeStyle) &&
     BADGE_POSITIONS.some((position) => position === card.badgePosition)
   );
